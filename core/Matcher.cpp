@@ -15,10 +15,34 @@ void Matcher::setConfig(const Config* config)
     buffer_.clear();
     if (!config_)
         return;
+    prefixMode_ = true;
+    starts_.clear();
+    before_ = QChar();
     for (const Match& m : config_->matches) {
         regexes_.append(m.regex.isEmpty() ? QRegularExpression()
                                           : QRegularExpression(QStringLiteral("(?:%1)$").arg(m.regex)));
+        if (!m.regex.isEmpty())
+            prefixMode_ = false;
+        for (const QString& t : m.triggers) {
+            const QChar first = t.at(0);
+            for (QChar c : {first, m.propagateCase ? first.toUpper() : first, m.propagateCase ? first.toLower() : first}) {
+                if (!starts_.contains(c))
+                    starts_ += c;
+            }
+        }
     }
+}
+
+bool Matcher::leadsToTrigger(const QString& text) const
+{
+    for (const Match& m : config_->matches) {
+        const Qt::CaseSensitivity cs = m.propagateCase ? Qt::CaseInsensitive : Qt::CaseSensitive;
+        for (const QString& t : m.triggers) {
+            if (t.startsWith(text, cs) || (m.rightWord && text.size() == t.size() + 1 && text.startsWith(t, cs)))
+                return true;
+        }
+    }
+    return false;
 }
 
 bool Matcher::isSeparator(QChar c) const
@@ -37,10 +61,39 @@ std::optional<Detection> Matcher::feed(const QString& chars)
 {
     if (!config_ || chars.isEmpty())
         return std::nullopt;
-    buffer_ += chars;
-    if (buffer_.size() > kKeep * 2)
-        buffer_ = buffer_.right(kKeep);
+    if (!prefixMode_) {
+        buffer_ += chars;
+        if (buffer_.size() > kKeep * 2)
+            buffer_ = buffer_.right(kKeep);
+        return check();
+    }
+    for (const QChar c : chars) {
+        if (buffer_.isEmpty() && !starts_.contains(c)) {
+            before_ = c;  // ordinary typing: nothing to remember
+            continue;
+        }
+        buffer_ += c;
+        if (auto hit = check())
+            return hit;
+        if (leadsToTrigger(buffer_))
+            continue;
+        // This text leads nowhere; the last character may start a new trigger ("::tst").
+        const QChar last = buffer_.size() > 1 ? buffer_.at(buffer_.size() - 2) : before_;
+        buffer_.clear();
+        before_ = last;
+        if (starts_.contains(c)) {
+            buffer_ = c;
+            if (!leadsToTrigger(buffer_))
+                buffer_.clear();
+        }
+        if (buffer_.isEmpty())
+            before_ = c;
+    }
+    return std::nullopt;
+}
 
+std::optional<Detection> Matcher::check()
+{
     const bool endsWithSeparator = isSeparator(buffer_.back());
     struct Hit {
         int match;
@@ -68,6 +121,8 @@ std::optional<Detection> Matcher::feed(const QString& chars)
                 continue;
             const qsizetype start = end - t.size();
             if (m.leftWord && start > 0 && !isSeparator(buffer_.at(start - 1)))
+                continue;
+            if (m.leftWord && start == 0 && !before_.isNull() && !isSeparator(before_))
                 continue;
             hits.append({i, start, t.size(), trailing, {}});
         }
@@ -103,6 +158,7 @@ std::optional<Detection> Matcher::feed(const QString& chars)
             d.matches.append(h.match);
     }
     buffer_.clear();
+    before_ = QChar();
     return d;
 }
 

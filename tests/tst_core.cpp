@@ -208,6 +208,57 @@ private slots:
         QCOMPARE(r.render(c.matches.at(d->matches.first()), d->typed, d->captures).text, QString("n=42"));
     }
 
+    void tracksOnlyFromTriggerStart()
+    {
+        write(root() + "/match/a.yml",
+              "matches:\n"
+              "  - trigger: \":tst\"\n    replace: one\n"
+              "  - trigger: \":tst\"\n    replace: two\n"
+              "  - trigger: \":UID\"\n    replace: id\n"
+              "  - trigger: \"brb\"\n    replace: back\n    word: true\n");
+        const Config c = loadConfig(root());
+        Matcher m;
+        m.setConfig(&c);
+        auto type = [&](const QString& text) {
+            std::optional<Detection> last;
+            for (QChar ch : text) {
+                if (auto d = m.feed(ch))
+                    last = d;
+            }
+            return last;
+        };
+
+        // Ordinary text is not remembered at all.
+        QVERIFY(!type("Привет, как дела"));
+        QCOMPARE(m.buffer(), QString());
+        // Tracking starts at ":" and goes on only while a trigger is still possible.
+        QVERIFY(!type("abc :t"));
+        QCOMPARE(m.buffer(), QString(":t"));
+        QVERIFY(!type("x"));
+        QCOMPARE(m.buffer(), QString());
+        // A trigger in the middle of a sentence, right after other characters.
+        auto d = type("смотри:tst");
+        QVERIFY(d);
+        QCOMPARE(d->matches.size(), 2);
+        QCOMPARE(d->deleteCount, 4);
+        // "::tst": the second ":" starts over.
+        d = type("::tst");
+        QVERIFY(d);
+        QCOMPARE(d->typed, QString(":tst"));
+        // A word trigger still needs a boundary before it.
+        QVERIFY(!type("xbrb "));
+        d = type("ok brb ");
+        QVERIFY(d);
+        QCOMPARE(d->trailing, QString(" "));
+        // Backspace inside a trigger.
+        QVERIFY(!type(":UX"));
+        m.reset();
+        QVERIFY(!type(":UIx"));
+        QVERIFY(!type(":U"));
+        m.backspace();
+        QVERIFY(type("UID"));
+    }
+
     void variableTypes()
     {
         write(root() + "/match/a.yml",

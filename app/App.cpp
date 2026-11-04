@@ -61,7 +61,9 @@ App::App()
     injector_->moveToThread(&injectThread_);
     connect(&injectThread_, &QThread::finished, injector_, &QObject::deleteLater);
     connect(injector_, &Injector::finished, this, [this] {
+        injecting_ = false;
         busy_ = false;
+        lastInsert_.restart();
         undo_ = pendingUndo_;
         pendingUndo_ = {};
         matcher_.reset();
@@ -317,6 +319,12 @@ void App::expand(const Detection& detection)
     const Settings settings = settingsFor(config_, front);
     if (!settings.enable)
         return;
+    // The same trigger again right after its text went in is an echo, not a new request.
+    if (detection.typed == lastTrigger_ && lastInsert_.isValid() && lastInsert_.elapsed() < 1500) {
+        qWarning("trigger %s ignored: it was just expanded", qUtf8Printable(detection.typed));
+        return;
+    }
+    lastTrigger_ = detection.typed;
     busy_ = true;
     popupShown_ = false;
     const qint64 prevPid = platform::frontTarget();
@@ -465,6 +473,8 @@ void App::injectWhenFront(qint64 target, const platform::Injection& job)
         if (!front && elapsed->elapsed() < 1500)
             return;
         qInfo("focus back: %s after %lld ms", front ? "yes" : "no", elapsed->elapsed());
+        timer->stop();  // fires once: deleteLater alone could let one more tick through
+        timer->disconnect();
         timer->deleteLater();
         delete elapsed;
         runInjection(job);
@@ -474,6 +484,12 @@ void App::injectWhenFront(qint64 target, const platform::Injection& job)
 
 void App::runInjection(const platform::Injection& job)
 {
+    // One insertion at a time: a second one while the first is on its way is a mistake.
+    if (injecting_) {
+        qWarning("insert skipped: another one is still running");
+        return;
+    }
+    injecting_ = true;
     busy_ = true;
     matcher_.reset();
     QMetaObject::invokeMethod(injector_, [this, job] { injector_->run(job); }, Qt::QueuedConnection);

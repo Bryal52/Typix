@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <set>
 #include <thread>
 
 namespace typix::platform {
@@ -113,6 +114,7 @@ struct KeyListener::Impl {
     std::atomic<int> searchKey{-1};
     std::atomic<uint64_t> toggleBits{0};
     std::atomic<bool> capture{false};
+    std::set<int64_t> swallowed;  // keys whose press went to the list (listener thread only)
     const bool debug = qEnvironmentVariableIsSet("TYPIX_DEBUG_TAP");
     // Toggle key state, touched only on the listener thread.
     uint64_t lastFlags = 0;
@@ -137,10 +139,18 @@ struct KeyListener::Impl {
         if (debug)
             qInfo("tap: event type %d", int(type));
 
-        if (capture && (type == kCGEventKeyDown || type == kCGEventKeyUp)) {
-            if (type == kCGEventKeyDown)
+        // While the list is open its keys are Typix's. A key's release is kept back only when its
+        // press was: the release of the trigger's last key, which comes after the list opened,
+        // must still reach the application, or it thinks the key is held down.
+        if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
+            const int64_t code = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+            if (type == kCGEventKeyDown && capture) {
+                swallowed.insert(code);
                 captured(event);
-            return nullptr;  // the list is open: the key is Typix's
+                return nullptr;
+            }
+            if (type == kCGEventKeyUp)
+                return swallowed.erase(code) ? nullptr : event;
         }
 
         switch (type) {
