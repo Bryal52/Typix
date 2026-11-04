@@ -24,6 +24,7 @@ namespace typix {
 
 void Injector::run(const platform::Injection& job)
 {
+    qInfo("inject: %d backspaces, %lld chars, %s", job.backspaces, qint64(job.text.size()), job.paste ? "paste" : "keys");
     platform::inject(job);
     emit finished();
 }
@@ -320,23 +321,38 @@ void App::expand(const Detection& detection)
     popupShown_ = false;
     const qint64 prevPid = platform::frontTarget();
     int index = detection.matches.first();
-    if (detection.matches.size() > 1) {
-        QList<Picker::Item> items;
-        for (int i : detection.matches) {
-            const Match& m = config_.matches.at(i);
-            items.append({m.label.isEmpty() ? preview(m) : m.label, detection.typed, m.replace});
-        }
-        popupShown_ = true;
-        const int chosen = pick(typix::tr("picker.choose"), items);
-        qInfo("choice: %d", chosen);
-        if (chosen < 0) {
-            platform::activateTarget(prevPid);
-            busy_ = false;
-            return;
-        }
-        index = detection.matches.at(chosen);
+    if (detection.matches.size() == 1) {
+        insert(config_.matches.at(index), detection, prevPid, settings);
+        return;
     }
-    insert(config_.matches.at(index), detection, prevPid, settings);
+
+    // Several snippets: the trigger goes away before the list shows. Web editors react to
+    // what was typed (Jira opens emoji suggestions after ":"), and while the person chooses
+    // they have time to settle, so the text is later pasted into a clean place.
+    platform::Injection removal;
+    removal.settings = settings;
+    removal.backspaces = detection.deleteCount;
+    platform::inject(removal);
+    Detection removed = detection;
+    removed.deleteCount = 0;
+
+    QList<Picker::Item> items;
+    for (int i : detection.matches) {
+        const Match& m = config_.matches.at(i);
+        items.append({m.label.isEmpty() ? preview(m) : m.label, detection.typed, m.replace});
+    }
+    const int chosen = pick(typix::tr("picker.choose"), items);
+    qInfo("choice: %d", chosen);
+    if (chosen < 0) {
+        // Cancelled: the trigger comes back as it was typed.
+        platform::Injection restore;
+        restore.settings = settings;
+        restore.text = detection.typed + detection.trailing;
+        injectWhenFront(prevPid, restore);
+        return;
+    }
+    index = detection.matches.at(chosen);
+    insert(config_.matches.at(index), removed, prevPid, settings);
 }
 
 void App::onSearch()
