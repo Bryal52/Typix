@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdint>  // Typix: needed by GCC 13+, missing in yaml-cpp 0.8.0
 #include <iomanip>
 #include <sstream>
 
