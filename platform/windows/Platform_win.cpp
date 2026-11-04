@@ -603,7 +603,11 @@ void pasteContent(const Injection& job)
     for (const auto& [bit, vk] : mods)
         if (paste.mods & bit)
             sendKey(vk, false);
-    tapKey(WORD(paste.key), delay);
+    // Held as a person holds it: rich web editors clean up when the key goes up.
+    sendKey(WORD(paste.key), false);
+    pause(std::max(delay, job.settings.pasteKeyHold));
+    sendKey(WORD(paste.key), true);
+    pause(delay);
     for (const auto& [bit, vk] : mods)
         if (paste.mods & bit)
             sendKey(vk, true);

@@ -49,6 +49,11 @@ struct Settings {
     // ms between removing the trigger and pasting: rich editors (Jira) close their ":" emoji
     // suggestions only after a moment, and a paste that comes too early lands in them as well.
     int prePasteDelay = 100;
+    // ms the paste key (V) is held down, as a person holds it. Rich web editors (Jira, TinyMCE,
+    // CKEditor) prepare for the paste when V goes down and clean up when it goes up; the browser
+    // delivers the paste itself a little later, so a 2 ms tap let both the editor and the browser
+    // insert the text.
+    int pasteKeyHold = 120;
     int injectDelay = 0;              // ms between typed chunks
     int keyDelay = 0;                 // ms between key events
     // ms between the Backspace events that remove the trigger: editors built on web pages

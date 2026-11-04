@@ -487,7 +487,10 @@ void pasteContent(const Injection& job)
                 pause(delay);
             }
         }
-        tapKey(CGKeyCode(paste.key), held, delay);
+        post(CGEventCreateKeyboardEvent(eventSource(), CGKeyCode(paste.key), true), held);
+        pause(qMax(delay, job.settings.pasteKeyHold));
+        post(CGEventCreateKeyboardEvent(eventSource(), CGKeyCode(paste.key), false), held);
+        pause(delay);
         for (const auto& [flag, code] : modifierKeys) {
             if (paste.mods & flag) {
                 held &= ~flag;
