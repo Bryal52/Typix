@@ -1,0 +1,597 @@
+#include "Platform.h"
+
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHash>
+#include <QProcess>
+#include <QThread>
+
+#include <atomic>
+#include <thread>
+
+namespace typix::platform {
+
+namespace {
+
+// Marks Typix's own key events so the listener lets them through unnoticed.
+const int64_t kOwnEvent = 0x54595058;  // "TYPX"
+
+const CGEventFlags kModMask = kCGEventFlagMaskCommand | kCGEventFlagMaskControl
+                              | kCGEventFlagMaskAlternate | kCGEventFlagMaskShift;
+
+// Key codes of the US layout: the physical keys, whatever layout is active.
+int keyCode(const QString& name)
+{
+    static const QHash<QString, int> codes = {
+        {"A", 0}, {"S", 1}, {"D", 2}, {"F", 3}, {"H", 4}, {"G", 5}, {"Z", 6}, {"X", 7}, {"C", 8},
+        {"V", 9}, {"B", 11}, {"Q", 12}, {"W", 13}, {"E", 14}, {"R", 15}, {"Y", 16}, {"T", 17},
+        {"1", 18}, {"2", 19}, {"3", 20}, {"4", 21}, {"6", 22}, {"5", 23}, {"=", 24}, {"9", 25},
+        {"7", 26}, {"-", 27}, {"8", 28}, {"0", 29}, {"]", 30}, {"O", 31}, {"U", 32}, {"[", 33},
+        {"I", 34}, {"P", 35}, {"ENTER", 36}, {"RETURN", 36}, {"L", 37}, {"J", 38}, {"'", 39},
+        {"K", 40}, {";", 41}, {"\\", 42}, {",", 43}, {"/", 44}, {"N", 45}, {"M", 46}, {".", 47},
+        {"TAB", 48}, {"SPACE", 49}, {"`", 50}, {"BACKSPACE", 51}, {"ESC", 53}, {"INSERT", 114},
+        {"F1", 122}, {"F2", 120}, {"F3", 99}, {"F4", 118}, {"F5", 96}, {"F6", 97}, {"F7", 98},
+        {"F8", 100}, {"F9", 101}, {"F10", 109}, {"F11", 103}, {"F12", 111},
+    };
+    return codes.value(name, -1);
+}
+
+// "CMD+SHIFT+V" → modifier flags and key code; key -1 when it cannot be read or is "OFF".
+struct Shortcut {
+    CGEventFlags mods = 0;
+    int key = -1;
+};
+
+Shortcut parseShortcut(const QString& text)
+{
+    Shortcut s;
+    for (const QString& raw : text.toUpper().split(QLatin1Char('+'), Qt::SkipEmptyParts)) {
+        const QString part = raw.trimmed();
+        if (part == QLatin1String("CMD") || part == QLatin1String("META") || part == QLatin1String("SUPER"))
+            s.mods |= kCGEventFlagMaskCommand;
+        else if (part == QLatin1String("CTRL"))
+            s.mods |= kCGEventFlagMaskControl;
+        else if (part == QLatin1String("ALT") || part == QLatin1String("OPTION"))
+            s.mods |= kCGEventFlagMaskAlternate;
+        else if (part == QLatin1String("SHIFT"))
+            s.mods |= kCGEventFlagMaskShift;
+        else
+            s.key = keyCode(part);
+    }
+    return s;
+}
+
+// Device-dependent bits of one modifier key (left, right or both).
+uint64_t toggleMask(const QString& text)
+{
+    const QString k = text.trimmed().toUpper();
+    if (k == QLatin1String("CTRL")) return 0x0001 | 0x2000;
+    if (k == QLatin1String("LEFT_CTRL")) return 0x0001;
+    if (k == QLatin1String("RIGHT_CTRL")) return 0x2000;
+    if (k == QLatin1String("SHIFT")) return 0x0002 | 0x0004;
+    if (k == QLatin1String("LEFT_SHIFT")) return 0x0002;
+    if (k == QLatin1String("RIGHT_SHIFT")) return 0x0004;
+    if (k == QLatin1String("CMD") || k == QLatin1String("META")) return 0x0008 | 0x0010;
+    if (k == QLatin1String("LEFT_CMD") || k == QLatin1String("LEFT_META")) return 0x0008;
+    if (k == QLatin1String("RIGHT_CMD") || k == QLatin1String("RIGHT_META")) return 0x0010;
+    if (k == QLatin1String("ALT") || k == QLatin1String("OPTION")) return 0x0020 | 0x0040;
+    if (k == QLatin1String("LEFT_ALT") || k == QLatin1String("LEFT_OPTION")) return 0x0020;
+    if (k == QLatin1String("RIGHT_ALT") || k == QLatin1String("RIGHT_OPTION")) return 0x0040;
+    return 0;
+}
+
+bool resetsBuffer(int64_t code)
+{
+    switch (code) {
+    case 123: case 124: case 125: case 126:  // arrows
+    case 115: case 119: case 116: case 121:  // Home, End, Page Up, Page Down
+    case 117: case 53:                       // forward delete, Esc
+        return true;
+    default:
+        return false;
+    }
+}
+
+}  // namespace
+
+// --- KeyListener -------------------------------------------------------------------------------
+
+struct KeyListener::Impl {
+    KeyListener* owner = nullptr;
+    std::thread thread;
+    std::atomic<CFRunLoopRef> loop{nullptr};
+    CFMachPortRef tap = nullptr;
+    std::atomic<bool> running{false};
+    std::atomic<uint64_t> searchMods{0};
+    std::atomic<int> searchKey{-1};
+    std::atomic<uint64_t> toggleBits{0};
+    const bool debug = qEnvironmentVariableIsSet("TYPIX_DEBUG_TAP");
+    // Toggle key state, touched only on the listener thread.
+    uint64_t lastFlags = 0;
+    double lastTogglePress = 0;
+    bool otherKeySinceToggle = true;
+
+    static CGEventRef callback(CGEventTapProxy, CGEventType type, CGEventRef event, void* ctx)
+    {
+        auto* self = static_cast<Impl*>(ctx);
+        return self->handle(type, event);
+    }
+
+    CGEventRef handle(CGEventType type, CGEventRef event)
+    {
+        if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+            if (tap)
+                CGEventTapEnable(tap, true);
+            return event;
+        }
+        if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == kOwnEvent)
+            return event;
+        if (debug)
+            qInfo("tap: event type %d", int(type));
+
+        switch (type) {
+        case kCGEventLeftMouseDown:
+        case kCGEventRightMouseDown:
+        case kCGEventOtherMouseDown:
+            emit owner->reset();
+            return event;
+        case kCGEventFlagsChanged:
+            flagsChanged(CGEventGetFlags(event));
+            return event;
+        case kCGEventKeyDown:
+            break;
+        default:
+            return event;
+        }
+
+        otherKeySinceToggle = true;
+        const int64_t code = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+        const CGEventFlags mods = CGEventGetFlags(event) & kModMask;
+        if (searchKey.load() >= 0 && code == searchKey.load() && mods == searchMods.load()) {
+            emit owner->searchShortcut();
+            return nullptr;  // the shortcut does not reach the application
+        }
+        if (mods & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl)) {
+            emit owner->reset();
+            return event;
+        }
+        if (code == 51) {
+            emit owner->backspace();
+            return event;
+        }
+        if (resetsBuffer(code)) {
+            emit owner->reset();
+            return event;
+        }
+        UniChar chars[8];
+        UniCharCount length = 0;
+        CGEventKeyboardGetUnicodeString(event, 8, &length, chars);
+        QString text;
+        for (UniCharCount i = 0; i < length; ++i) {
+            QChar c(chars[i]);
+            if (c == QLatin1Char('\r'))
+                c = QLatin1Char('\n');
+            if (c.unicode() < 0x20 && c != QLatin1Char('\n') && c != QLatin1Char('\t'))
+                continue;
+            if (c.unicode() == 0x7f)
+                continue;
+            text += c;
+        }
+        if (debug)
+            qInfo("tap: key %lld flags %llx chars \"%s\"", code, (unsigned long long)CGEventGetFlags(event),
+                  qUtf8Printable(text));
+        if (!text.isEmpty())
+            emit owner->typed(text);
+        return event;
+    }
+
+    void flagsChanged(uint64_t flags)
+    {
+        const uint64_t mask = toggleBits.load();
+        const uint64_t pressed = flags & ~lastFlags;
+        lastFlags = flags;
+        if (!mask || !(pressed & mask))
+            return;
+        const double now = CFAbsoluteTimeGetCurrent();
+        if (!otherKeySinceToggle && now - lastTogglePress < 0.35) {
+            lastTogglePress = 0;
+            otherKeySinceToggle = true;
+            emit owner->toggleKey();
+            return;
+        }
+        lastTogglePress = now;
+        otherKeySinceToggle = false;
+    }
+
+    void run(std::atomic<int>* result)
+    {
+        const CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventFlagsChanged)
+                                 | CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown)
+                                 | CGEventMaskBit(kCGEventOtherMouseDown);
+        tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask,
+                               &Impl::callback, this);
+        if (!tap) {
+            result->store(0);
+            return;
+        }
+        CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0);
+        loop = CFRunLoopGetCurrent();
+        CFRunLoopAddSource(loop, source, kCFRunLoopCommonModes);
+        CGEventTapEnable(tap, true);
+        running = true;
+        result->store(1);
+        CFRunLoopRun();
+        running = false;
+        CGEventTapEnable(tap, false);
+        CFRunLoopRemoveSource(loop, source, kCFRunLoopCommonModes);
+        CFRelease(source);
+        CFRelease(tap);
+        tap = nullptr;
+        loop = nullptr;
+    }
+};
+
+KeyListener::KeyListener(QObject* parent) : QObject(parent), d(std::make_unique<Impl>())
+{
+    d->owner = this;
+}
+
+KeyListener::~KeyListener()
+{
+    if (CFRunLoopRef loop = d->loop.load())
+        CFRunLoopStop(loop);
+    if (d->thread.joinable())
+        d->thread.join();
+}
+
+bool KeyListener::start()
+{
+    if (d->running)
+        return true;
+    if (d->thread.joinable())
+        d->thread.join();
+    std::atomic<int> result{-1};
+    d->thread = std::thread([this, &result] { d->run(&result); });
+    while (result.load() < 0)
+        QThread::msleep(5);
+    if (result.load() == 0) {
+        d->thread.join();
+        return false;
+    }
+    return true;
+}
+
+bool KeyListener::running() const
+{
+    return d->running;
+}
+
+void KeyListener::setSearchShortcut(const QString& shortcut)
+{
+    const Shortcut s = parseShortcut(shortcut);
+    d->searchMods = s.mods;
+    d->searchKey = s.key;
+}
+
+void KeyListener::setToggleKey(const QString& key)
+{
+    d->toggleBits = toggleMask(key);
+}
+
+// --- Injection ---------------------------------------------------------------------------------
+
+namespace {
+
+void pause(int ms)
+{
+    if (ms > 0)
+        QThread::msleep(ms);
+}
+
+CGEventSourceRef eventSource()
+{
+    static CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    return source;
+}
+
+void post(CGEventRef e, CGEventFlags flags)
+{
+    CGEventSetFlags(e, flags);
+    CGEventSetIntegerValueField(e, kCGEventSourceUserData, kOwnEvent);
+    CGEventPost(kCGHIDEventTap, e);
+    CFRelease(e);
+}
+
+void tapKey(CGKeyCode code, CGEventFlags flags, int delay)
+{
+    post(CGEventCreateKeyboardEvent(eventSource(), code, true), flags);
+    pause(delay);
+    post(CGEventCreateKeyboardEvent(eventSource(), code, false), flags);
+    pause(delay);
+}
+
+void typeChunk(const QString& chunk, int delay)
+{
+    const auto* data = reinterpret_cast<const UniChar*>(chunk.utf16());
+    CGEventRef down = CGEventCreateKeyboardEvent(eventSource(), 0, true);
+    CGEventKeyboardSetUnicodeString(down, chunk.size(), data);
+    post(down, 0);
+    pause(delay);
+    CGEventRef up = CGEventCreateKeyboardEvent(eventSource(), 0, false);
+    CGEventKeyboardSetUnicodeString(up, chunk.size(), data);
+    post(up, 0);
+    pause(delay);
+}
+
+void typeText(const QString& text, const Settings& s)
+{
+    const int keyDelay = qMax(1, s.keyDelay);
+    QString chunk;
+    auto flush = [&] {
+        if (!chunk.isEmpty()) {
+            typeChunk(chunk, keyDelay);
+            chunk.clear();
+            pause(s.injectDelay);
+        }
+    };
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text.at(i);
+        if (c == QLatin1Char('\n') || c == QLatin1Char('\t')) {
+            flush();
+            tapKey(c == QLatin1Char('\n') ? 36 : 48, 0, keyDelay);
+            continue;
+        }
+        if (c == QLatin1Char('\r'))
+            continue;
+        // Up to 20 UTF-16 units per event; a surrogate pair stays together.
+        if (chunk.size() >= 20 && !(c.isLowSurrogate()))
+            flush();
+        chunk += c;
+    }
+    flush();
+}
+
+// Waits while Shift, Ctrl, Option or Cmd is still held from typing the trigger.
+void waitForModifiers()
+{
+    for (int i = 0; i < 100; ++i) {
+        if (!(CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) & kModMask))
+            return;
+        QThread::msleep(10);
+    }
+}
+
+using SavedItems = NSArray<NSDictionary<NSPasteboardType, NSData*>*>;
+
+SavedItems* saveClipboard(NSPasteboard* pb)
+{
+    NSMutableArray* items = [NSMutableArray array];
+    for (NSPasteboardItem* item in pb.pasteboardItems) {
+        NSMutableDictionary* types = [NSMutableDictionary dictionary];
+        for (NSPasteboardType type in item.types) {
+            if (NSData* data = [item dataForType:type])
+                types[type] = data;
+        }
+        [items addObject:types];
+    }
+    return items;
+}
+
+void restoreClipboard(NSPasteboard* pb, SavedItems* items)
+{
+    [pb clearContents];
+    NSMutableArray* objects = [NSMutableArray array];
+    for (NSDictionary<NSPasteboardType, NSData*>* types in items) {
+        NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
+        for (NSPasteboardType type in types)
+            [item setData:types[type] forType:type];
+        [objects addObject:item];
+    }
+    if (objects.count)
+        [pb writeObjects:objects];
+}
+
+void pasteContent(const Injection& job)
+{
+    @autoreleasepool {
+        NSPasteboard* pb = [NSPasteboard generalPasteboard];
+        SavedItems* saved = job.settings.preserveClipboard ? saveClipboard(pb) : nil;
+        [pb clearContents];
+        NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
+        if (!job.imagePath.isEmpty()) {
+            NSData* data = [NSData dataWithContentsOfFile:job.imagePath.toNSString()];
+            NSImage* image = data ? [[NSImage alloc] initWithData:data] : nil;
+            if (NSData* tiff = image.TIFFRepresentation)
+                [item setData:tiff forType:NSPasteboardTypeTIFF];
+            if ([job.imagePath.toLower().toNSString() hasSuffix:@".png"] && data)
+                [item setData:data forType:NSPasteboardTypePNG];
+        } else {
+            if (!job.html.isEmpty())
+                [item setString:job.html.toNSString() forType:NSPasteboardTypeHTML];
+            [item setString:job.text.toNSString() forType:NSPasteboardTypeString];
+        }
+        // Clipboard managers skip transient content.
+        [item setData:[NSData data] forType:@"org.nspasteboard.TransientType"];
+        [pb writeObjects:@[ item ]];
+        const NSInteger ours = pb.changeCount;
+
+        Shortcut paste = parseShortcut(job.settings.pasteShortcut);
+        if (paste.key < 0)
+            paste = parseShortcut(QStringLiteral("CMD+V"));
+        tapKey(CGKeyCode(paste.key), paste.mods, qMax(2, job.settings.keyDelay));
+        for (int i = 0; i < job.cursorBack; ++i)
+            tapKey(123, 0, 1);
+
+        if (saved) {
+            QThread::msleep(qMax(50, job.settings.restoreClipboardDelay));
+            if (pb.changeCount == ours)
+                restoreClipboard(pb, saved);
+        }
+    }
+}
+
+}  // namespace
+
+void inject(const Injection& job)
+{
+    // Let the application receive the last key of the trigger before anything is removed.
+    QThread::msleep(15);
+    waitForModifiers();
+    for (int i = 0; i < job.backspaces; ++i)
+        tapKey(51, 0, qMax(1, job.settings.keyDelay));
+    if (job.paste) {
+        pasteContent(job);
+        return;
+    }
+    typeText(job.text, job.settings);
+    for (int i = 0; i < job.cursorBack; ++i)
+        tapKey(123, 0, 1);
+}
+
+// --- System ------------------------------------------------------------------------------------
+
+bool accessibilityTrusted(bool prompt)
+{
+    NSDictionary* options = @{(__bridge NSString*)kAXTrustedCheckOptionPrompt : @(prompt)};
+    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+}
+
+void openAccessibilitySettings()
+{
+    [[NSWorkspace sharedWorkspace]
+        openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+}
+
+bool secureInputEnabled()
+{
+    return IsSecureEventInputEnabled();
+}
+
+AppInfo frontApp()
+{
+    AppInfo info;
+    @autoreleasepool {
+        NSRunningApplication* app = [NSWorkspace sharedWorkspace].frontmostApplication;
+        if (!app)
+            return info;
+        info.bundleId = QString::fromNSString(app.bundleIdentifier ?: @"");
+        info.exec = QString::fromNSString(app.executableURL.path ?: @"");
+        AXUIElementRef element = AXUIElementCreateApplication(app.processIdentifier);
+        CFTypeRef window = nullptr;
+        if (AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute, &window) == kAXErrorSuccess && window) {
+            CFTypeRef title = nullptr;
+            if (AXUIElementCopyAttributeValue((AXUIElementRef)window, kAXTitleAttribute, &title) == kAXErrorSuccess
+                && title) {
+                if (CFGetTypeID(title) == CFStringGetTypeID())
+                    info.title = QString::fromCFString((CFStringRef)title);
+                CFRelease(title);
+            }
+            CFRelease(window);
+        }
+        CFRelease(element);
+    }
+    return info;
+}
+
+qint64 frontTarget()
+{
+    NSRunningApplication* app = [NSWorkspace sharedWorkspace].frontmostApplication;
+    return app ? app.processIdentifier : 0;
+}
+
+void activateSelf()
+{
+    if (@available(macOS 14.0, *))
+        [NSApp activate];
+    else
+        [NSApp activateIgnoringOtherApps:YES];
+}
+
+void activateTarget(qint64 pid)
+{
+    if (NSRunningApplication* app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid_t(pid)])
+        [app activateWithOptions:NSApplicationActivateAllWindows];
+}
+
+bool waitFront(qint64 pid, int timeoutMs)
+{
+    for (int waited = 0; waited < timeoutMs; waited += 10) {
+        if (frontTarget() == pid)
+            return true;
+        QThread::msleep(10);
+    }
+    return frontTarget() == pid;
+}
+
+// --- Launch at login: a LaunchAgent, like Espanso's service ------------------------------------
+
+namespace {
+
+QString agentPath()
+{
+    return QDir::homePath() + QStringLiteral("/Library/LaunchAgents/com.umid.typix.plist");
+}
+
+QString executablePath()
+{
+    return QString::fromNSString(NSBundle.mainBundle.executablePath ?: @"");
+}
+
+}  // namespace
+
+bool launchAtLogin()
+{
+    return QFileInfo::exists(agentPath());
+}
+
+void setLaunchAtLogin(bool on)
+{
+    if (!on) {
+        QFile::remove(agentPath());
+        return;
+    }
+    QDir().mkpath(QFileInfo(agentPath()).path());
+    QFile f(agentPath());
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    const QString exe = executablePath().toHtmlEscaped();
+    f.write(QStringLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\">\n"
+        "<dict>\n"
+        "    <key>Label</key>\n"
+        "    <string>com.umid.typix</string>\n"
+        "    <key>ProgramArguments</key>\n"
+        "    <array>\n"
+        "        <string>%1</string>\n"
+        "    </array>\n"
+        "    <key>RunAtLoad</key>\n"
+        "    <true/>\n"
+        "    <key>ProcessType</key>\n"
+        "    <string>Interactive</string>\n"
+        "</dict>\n"
+        "</plist>\n").arg(exe).toUtf8());
+}
+
+void openInEditor(const QString& path)
+{
+    NSURL* url = [NSURL fileURLWithPath:path.toNSString()];
+    NSURL* app = [[NSWorkspace sharedWorkspace] URLForApplicationToOpenURL:url];
+    if (app)
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    else
+        QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-t"), path});
+}
+
+void revealInFinder(const QString& path)
+{
+    [[NSWorkspace sharedWorkspace] selectFile:path.toNSString() inFileViewerRootedAtPath:@""];
+}
+
+}  // namespace typix::platform

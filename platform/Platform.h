@@ -1,0 +1,73 @@
+#pragma once
+// Everything that talks to the operating system. Only macOS for now; Windows gets its own file.
+
+#include "Config.h"
+
+#include <QObject>
+#include <memory>
+
+namespace typix::platform {
+
+// Watches the keyboard of the whole system on a thread of its own. Signals arrive in the
+// thread that owns the object (the main thread). Typix's own key events are not reported.
+class KeyListener : public QObject {
+    Q_OBJECT
+public:
+    explicit KeyListener(QObject* parent = nullptr);
+    ~KeyListener() override;
+
+    // False when the system refused (no Accessibility permission yet).
+    bool start();
+    bool running() const;
+    // "ALT+SPACE", "CTRL+SHIFT+T", "OFF". Typix swallows that key combination.
+    void setSearchShortcut(const QString& shortcut);
+    // "ALT", "LEFT_CTRL", "OFF": pressed twice quickly, pauses or resumes Typix.
+    void setToggleKey(const QString& key);
+
+signals:
+    void typed(const QString& chars);
+    void backspace();
+    void reset();          // click, arrows, shortcuts: the typed text is no longer a trigger
+    void searchShortcut();
+    void toggleKey();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};
+
+// One insertion: remove what was typed, then put the text in.
+struct Injection {
+    int backspaces = 0;
+    bool paste = false;   // through the clipboard (otherwise typed as keys)
+    QString text;         // plain text
+    QString html;         // when set, pasted as rich text with text as the plain alternative
+    QString imagePath;    // when set, pasted as a picture
+    int cursorBack = 0;   // Left arrow presses afterwards
+    Settings settings;    // delays, paste shortcut, clipboard restoring
+};
+
+// Sends key events; blocks for the duration, so it is called on a worker thread.
+void inject(const Injection& job);
+
+bool accessibilityTrusted(bool prompt);
+void openAccessibilitySettings();
+bool secureInputEnabled();
+
+AppInfo frontApp();
+// Where the keyboard goes now: the application on macOS, the window on Windows.
+qint64 frontTarget();
+// Brings Typix's visible window (the list) to the front and gives it the keyboard.
+void activateSelf();
+void activateTarget(qint64 target);
+// Waits until that target is in front again; false after the timeout.
+bool waitFront(qint64 target, int timeoutMs);
+
+bool launchAtLogin();
+void setLaunchAtLogin(bool on);
+
+// Opens a text file in the editor the system uses for it (TextEdit when there is none).
+void openInEditor(const QString& path);
+void revealInFinder(const QString& path);
+
+}  // namespace typix::platform

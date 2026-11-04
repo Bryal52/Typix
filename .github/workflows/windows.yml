@@ -1,0 +1,108 @@
+name: Windows build
+
+# Builds Typix for Windows, runs the tests, makes the installer and attaches it to a release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the installer to (empty: just build)"
+        required: false
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          # The report goes to a file: QtTest output does not reach the MSYS2 console reliably.
+          status=0
+          ./build/tst_core.exe -o core.txt,txt || status=1
+          cat core.txt
+          exit $status
+
+      - name: Collect Typix with everything it needs
+        run: |
+          VERSION=$(sed -n 's/^project(Typix VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          mkdir -p dist/Typix
+          cp build/Typix.exe build/typix.ico dist/Typix/
+          DEPLOY=$(command -v windeployqt6 || command -v windeployqt || echo /ucrt64/share/qt6/bin/windeployqt.exe)
+          "$DEPLOY" --release --no-translations --compiler-runtime dist/Typix/Typix.exe
+          # Qt's own libraries come from windeployqt; their MSYS2 dependencies are added here.
+          for pass in 1 2 3 4 5; do
+            find dist/Typix -name '*.exe' -o -name '*.dll' | while read -r f; do
+              ldd "$f" | awk '/\/ucrt64\// {print $3}'
+            done | sort -u | while read -r dll; do
+              [ -f "dist/Typix/$(basename "$dll")" ] || cp "$dll" dist/Typix/
+            done
+          done
+          ls dist/Typix | head -80
+
+      - name: Check that Typix starts and reads a config
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path smoke\match | Out-Null
+          Set-Content -Path smoke\globals.yml -Value 'ver: "1.2.3"' -Encoding utf8
+          Set-Content -Path smoke\match\base.yml -Value "matches:`n  - trigger: "":v""`n    replace: ""v{{ver}}""" -Encoding utf8
+          $p = Start-Process -FilePath dist\Typix\Typix.exe -ArgumentList '--config','smoke','--render',':v' -PassThru -RedirectStandardOutput smoke.txt -RedirectStandardError smoke-err.txt
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw "Typix did not quit in time" }
+          Get-Content smoke.txt, smoke-err.txt
+          if ($p.ExitCode -ne 0) { throw "Typix exited with code $($p.ExitCode)" }
+          if (-not (Select-String -Path smoke.txt -Pattern 'v1.2.3' -Quiet)) { throw "the global variable was not filled in" }
+
+      - name: Installer and portable zip
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" installer\typix.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Compress-Archive -Path dist\Typix -DestinationPath "dist\Typix-$env:VERSION-windows-x64-portable.zip"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Typix-windows-x64
+          path: |
+            dist/Typix-*-Setup.exe
+            dist/Typix-*-portable.zip
+
+      - name: Attach to release
+        if: github.event_name == 'release' || inputs.tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          gh release upload $env:TAG "dist\Typix-$env:VERSION-Setup.exe" "dist\Typix-$env:VERSION-windows-x64-portable.zip" --clobber --repo $env:GITHUB_REPOSITORY

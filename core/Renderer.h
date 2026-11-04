@@ -1,0 +1,61 @@
+#pragma once
+// Turns a snippet into the text to insert: fills {{variables}}, applies case propagation, finds $|$.
+
+#include "Model.h"
+
+#include <QHash>
+#include <optional>
+
+namespace typix {
+
+// What rendering needs from the outside world. The app answers with real windows and the
+// clipboard; tests answer with fixed values.
+class RenderHost {
+public:
+    virtual ~RenderHost() = default;
+    virtual QString clipboardText() = 0;
+    // Shows a list and returns the chosen index, or nothing when the person cancelled.
+    virtual std::optional<int> choose(const QString& title, const QStringList& labels) = 0;
+};
+
+struct Rendered {
+    bool cancelled = false;
+    QString text;        // plain text, or HTML / Markdown source when format says so
+    Match::Format format = Match::Format::Text;
+    QString imagePath;
+    int cursorBack = 0;  // characters to go left after inserting ($|$)
+};
+
+class Renderer {
+public:
+    Renderer(const Config& config, RenderHost& host);
+
+    // typed: what was actually typed for the trigger (for propagate_case);
+    // captures: named groups of a regex trigger.
+    Rendered render(const Match& match, const QString& typed = {}, const QHash<QString, QString>& captures = {});
+
+    // Value of one global variable, as {{name}} would give it ("" and false when there is none).
+    std::optional<QString> global(const QString& name);
+
+    QStringList warnings;  // unknown variables, failing commands …
+
+private:
+    struct Scope;
+    std::optional<QString> resolve(const QString& name, Scope& scope, int depth);
+    QString fill(const QString& text, Scope& scope, int depth);
+    QVariant fillParams(const QVariant& value, Scope& scope, int depth);
+    std::optional<QString> evaluate(const VarDef& var, Scope& scope, int depth);
+
+    const Config& config_;
+    RenderHost& host_;
+    QHash<QString, const VarDef*> globals_;
+    bool cancelled_ = false;
+};
+
+// Graphemes as an application sees them: what one Backspace removes.
+int visibleLength(const QString& text);
+
+// propagate_case: ":Hi" → "Hello", ":HI" → "HELLO".
+QString applyCase(const QString& text, const QString& trigger, const QString& typed, const QString& style);
+
+}  // namespace typix

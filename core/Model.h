@@ -1,0 +1,78 @@
+#pragma once
+// What Typix knows after reading the configuration folder. Same meaning as Espanso's files:
+// config/*.yml are settings, match/*.yml are snippets, globals.yml are variables shared by all snippets.
+
+#include <QList>
+#include <QString>
+#include <QStringList>
+#include <QVariant>
+
+namespace typix {
+
+// One variable: {{name}} in a snippet. A plain string in globals.yml becomes type "echo".
+struct VarDef {
+    QString name;
+    QString type;        // echo, date, shell, script, clipboard, random, choice, match
+    QVariantMap params;  // the "params:" mapping as it was written
+    bool injectVars = true;  // {{other}} inside params is filled in first
+    QString source;      // file it came from, for messages
+};
+
+struct Match {
+    QStringList triggers;  // empty for regex-only matches
+    QString regex;         // "regex:" trigger, tested against the end of what was typed
+    QString replace;       // text, or HTML / Markdown depending on format
+    enum class Format { Text, Html, Markdown } format = Format::Text;
+    QString imagePath;     // "image_path:": pasted as a picture
+    QList<VarDef> vars;
+    bool leftWord = false;   // "word:" sets both
+    bool rightWord = false;
+    bool propagateCase = false;
+    QString uppercaseStyle = QStringLiteral("uppercase");  // uppercase, capitalize, capitalize_words
+    QString forceMode;       // "", "clipboard", "keys"
+    QString label;
+    QStringList searchTerms;
+    QString source;
+    int line = 0;
+};
+
+// Settings from config/default.yml; an app-specific file overrides some of them.
+struct Settings {
+    bool enable = true;
+    QString backend = QStringLiteral("auto");  // auto, clipboard, inject
+    int clipboardThreshold = 100;              // longer texts are pasted, shorter ones typed
+    QString searchShortcut = QStringLiteral("ALT+SPACE");
+    QString toggleKey = QStringLiteral("OFF");  // double press of a modifier pauses Typix
+    bool undoBackspace = true;
+    bool preserveClipboard = true;
+    int restoreClipboardDelay = 300;  // ms
+    int injectDelay = 0;              // ms between typed chunks
+    int keyDelay = 0;                 // ms between key events
+    QString pasteShortcut;  // empty: Cmd+V on macOS, Ctrl+V on Windows
+    QString wordSeparators = QStringLiteral(" ,.?!;:\r\n\t()[]{}\"'");
+    bool showNotifications = true;
+    bool showIcon = true;
+    QString language;  // "", "ru", "en"
+};
+
+// config/<name>.yml with filters: used while the matching application is in front.
+struct AppConfig {
+    QString file;
+    QString filterExec;   // regex on the executable path
+    QString filterClass;  // regex on the bundle identifier
+    QString filterTitle;  // regex on the focused window title
+    QVariantMap overrides;  // enable, backend, clipboard_threshold, ...
+};
+
+struct Config {
+    QString root;
+    Settings settings;
+    QList<AppConfig> appConfigs;
+    QList<Match> matches;
+    QList<VarDef> globals;
+    QStringList errors;    // shown in the menu; the rest of the config still works
+    QStringList warnings;
+    QStringList files;     // every file that was read, for the reload watcher
+};
+
+}  // namespace typix

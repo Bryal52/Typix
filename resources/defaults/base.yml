@@ -1,0 +1,17 @@
+# Шаблоны Typix. Формат как у Espanso: набираете trigger — он заменяется на replace.
+# Глобальные переменные из globals.yml доступны везде: {{name}}, {{today}}.
+
+matches:
+  - trigger: ":sig"
+    replace: "С уважением, {{name}}"
+
+  - trigger: ":date"
+    replace: "{{today}}"
+
+  - trigger: ":time"
+    replace: "{{now}}"
+    vars:
+      - name: now
+        type: date
+        params:
+          format: "%H:%M"

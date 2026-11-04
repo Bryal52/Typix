@@ -1,0 +1,12 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/">
+        <file>lang/ru.json</file>
+        <file>lang/en.json</file>
+        <file>defaults/default.yml</file>
+        <file>defaults/globals.yml</file>
+        <file>defaults/base.yml</file>
+        <file>donate/donate.json</file>
+        <file>donate/kitten.png</file>
+    </qresource>
+</RCC>

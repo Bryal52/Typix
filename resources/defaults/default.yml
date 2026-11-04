@@ -1,0 +1,28 @@
+# Настройки Typix. Тот же формат, что у Espanso (config/default.yml).
+# Файл перечитывается сам после сохранения.
+
+# Как вставлять текст: auto — короткий печатается, длинный вставляется через буфер обмена;
+# clipboard — всегда через буфер; inject — всегда печатать.
+backend: auto
+# В режиме auto: тексты длиннее стольких символов идут через буфер обмена.
+clipboard_threshold: 100
+
+# Поиск по всем шаблонам. OFF — выключить. Примеры: ALT+SPACE, CTRL+SHIFT+SPACE.
+search_shortcut: ALT+SPACE
+
+# Двойное нажатие этой клавиши ставит Typix на паузу и снимает с неё.
+# OFF, ALT, CTRL, SHIFT, CMD, LEFT_ALT, RIGHT_CTRL …
+toggle_key: OFF
+
+# Backspace сразу после замены возвращает набранный триггер.
+undo_backspace: true
+
+# Вернуть прежнее содержимое буфера обмена после вставки (через столько миллисекунд).
+preserve_clipboard: true
+restore_clipboard_delay: 300
+
+# Уведомления о запуске и перечитывании конфига.
+show_notifications: true
+
+# Язык меню: ru или en (пусто — как в системе).
+# language: ru

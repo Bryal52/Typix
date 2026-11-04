@@ -1,0 +1,156 @@
+#include "App.h"
+#include "Donate.h"
+#include "Picker.h"
+#include "Config.h"
+#include "Lang.h"
+#include "Renderer.h"
+
+#include <QApplication>
+#include <QWidget>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QLocale>
+#include <QLockFile>
+#include <QTextStream>
+
+#include <cstdio>
+
+namespace {
+
+QByteArray languageFile(const QString& code)
+{
+    QFile f(QStringLiteral(":/lang/%1.json").arg(code));
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+// The language from default.yml, otherwise the system one (Russian or English).
+void chooseLanguage(const QString& root)
+{
+    QString code = QLocale::system().language() == QLocale::Russian ? QStringLiteral("ru") : QStringLiteral("en");
+    typix::loadLanguage(languageFile(code));
+    const QString wanted = typix::loadConfig(root).settings.language;
+    if (!wanted.isEmpty() && wanted != code && !languageFile(wanted).isEmpty())
+        typix::loadLanguage(languageFile(wanted));
+}
+
+// ~/Library/Logs/Typix.log: what happened, never what was typed. Starts over above 1 MB.
+void logToFile(QtMsgType type, const QMessageLogContext&, const QString& message)
+{
+    static QFile file(QDir::homePath() + QStringLiteral("/Library/Logs/Typix.log"));
+    if (!file.isOpen()) {
+        const bool big = file.size() > 1024 * 1024;
+        if (!file.open(QIODevice::WriteOnly | (big ? QIODevice::Truncate : QIODevice::Append)))
+            return;
+    }
+    const char* level = type == QtInfoMsg ? "info" : type == QtDebugMsg ? "debug" : type == QtWarningMsg ? "warn" : "error";
+    file.write(QStringLiteral("%1 %2 %3\n").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")),
+                                               QLatin1String(level), message).toUtf8());
+    file.flush();
+    std::fprintf(stderr, "%s\n", qUtf8Printable(message));
+}
+
+// Answers for the command line: no clipboard, the first option of every choice.
+class CliHost : public typix::RenderHost {
+public:
+    QString clipboardText() override { return QString(); }
+    std::optional<int> choose(const QString& title, const QStringList& labels) override
+    {
+        std::fprintf(stderr, "[choice %s: %s]\n", qUtf8Printable(title), qUtf8Printable(labels.value(0)));
+        return labels.isEmpty() ? std::nullopt : std::optional<int>(0);
+    }
+};
+
+int runCli(const QStringList& args, const QString& root)
+{
+    QTextStream out(stdout);
+    const typix::Config config = typix::loadConfig(root);
+    for (const QString& e : config.errors)
+        std::fprintf(stderr, "error: %s\n", qUtf8Printable(e));
+    for (const QString& w : config.warnings)
+        std::fprintf(stderr, "warning: %s\n", qUtf8Printable(w));
+
+    if (args.contains(QStringLiteral("--check"))) {
+        out << "config: " << config.root << "\nsnippets: " << config.matches.size()
+            << "\nglobal variables: " << config.globals.size() << "\nerrors: " << config.errors.size() << "\n";
+        return config.errors.isEmpty() ? 0 : 1;
+    }
+    if (args.contains(QStringLiteral("--list"))) {
+        for (const typix::Match& m : config.matches)
+            out << (m.triggers.isEmpty() ? QStringLiteral("regex:") + m.regex : m.triggers.join(QStringLiteral(", ")))
+                << "\n";
+        return 0;
+    }
+    const int at = args.indexOf(QStringLiteral("--render"));
+    if (at >= 0 && at + 1 < args.size()) {
+        const QString trigger = args.at(at + 1);
+        CliHost host;
+        typix::Renderer renderer(config, host);
+        int found = 0;
+        for (const typix::Match& m : config.matches) {
+            if (!m.triggers.contains(trigger))
+                continue;
+            const typix::Rendered r = renderer.render(m, trigger);
+            out << "----- " << trigger << " #" << ++found << " -----\n" << r.text << "\n";
+        }
+        out.flush();
+        for (const QString& w : std::as_const(renderer.warnings))
+            std::fprintf(stderr, "warning: %s\n", qUtf8Printable(w));
+        return found ? 0 : 1;
+    }
+    std::fprintf(stderr, "Typix [--config DIR] [--check | --list | --render TRIGGER]\n");
+    return 2;
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    QStringList args;
+    for (int i = 1; i < argc; ++i)
+        args.append(QString::fromLocal8Bit(argv[i]));
+    const int configAt = args.indexOf(QStringLiteral("--config"));
+    if (configAt >= 0 && configAt + 1 < args.size())
+        qputenv("TYPIX_HOME", QDir(args.at(configAt + 1)).absolutePath().toLocal8Bit());
+    const bool cli = args.contains(QStringLiteral("--check")) || args.contains(QStringLiteral("--list"))
+                     || args.contains(QStringLiteral("--render"));
+    const QString root = typix::defaultRoot();
+
+    if (cli) {
+        QCoreApplication app(argc, argv);
+        chooseLanguage(root);
+        return runCli(args, root);
+    }
+
+    QApplication app(argc, argv);
+    QApplication::setApplicationName(QStringLiteral("Typix"));
+    QApplication::setApplicationVersion(QStringLiteral(TYPIX_VERSION));
+    QApplication::setQuitOnLastWindowClosed(false);
+
+    chooseLanguage(root);
+    const int snapAt = args.indexOf(QStringLiteral("--snapshot-picker"));
+    if (snapAt >= 0 && snapAt + 1 < args.size()) {
+        const typix::Config config = typix::loadConfig(root);
+        QList<typix::Picker::Item> items;
+        for (const typix::Match& m : config.matches)
+            items.append({m.replace.section(QLatin1Char('\n'), 0, 0).left(80), m.triggers.join(QLatin1Char(' ')), {}});
+        return typix::Picker::snapshot(typix::tr("picker.search"), items).save(args.at(snapAt + 1)) ? 0 : 1;
+    }
+
+    const int donateAt = args.indexOf(QStringLiteral("--snapshot-donate"));
+    if (donateAt >= 0 && donateAt + 1 < args.size()) {
+        typix::showDonateWindow();
+        QWidget* w = QApplication::activeWindow() ? QApplication::activeWindow() : QApplication::topLevelWidgets().value(0);
+        return w && w->grab().save(args.at(donateAt + 1)) ? 0 : 1;
+    }
+
+    // One copy at a time: a second start (Finder, login) just leaves.
+    QLockFile lock(QDir::tempPath() + QStringLiteral("/com.umid.typix.lock"));
+    if (!lock.tryLock(100))
+        return 0;
+
+    qInstallMessageHandler(logToFile);
+    typix::App typixApp;
+    typixApp.start();
+    return app.exec();
+}
