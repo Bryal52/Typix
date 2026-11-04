@@ -18,6 +18,7 @@
 #include <QUrl>
 #include <QWindow>
 
+#include <algorithm>
 #include <atomic>
 #include <thread>
 #include <vector>
@@ -618,7 +619,7 @@ void inject(const Injection& job)
     QThread::msleep(15);
     waitForModifiers();
     for (int i = 0; i < job.backspaces; ++i)
-        tapKey(VK_BACK, qMax(1, job.settings.keyDelay));
+        tapKey(VK_BACK, std::max({1, job.settings.keyDelay, job.settings.backspaceDelay}));
     if (job.paste) {
         if (job.backspaces > 0)
             pause(job.settings.prePasteDelay);

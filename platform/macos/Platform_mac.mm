@@ -12,6 +12,7 @@
 #include <QThread>
 #include <QWidget>
 
+#include <algorithm>
 #include <atomic>
 #include <thread>
 
@@ -503,7 +504,7 @@ void inject(const Injection& job)
     QThread::msleep(15);
     waitForModifiers();
     for (int i = 0; i < job.backspaces; ++i)
-        tapKey(51, 0, qMax(1, job.settings.keyDelay));
+        tapKey(51, 0, std::max({1, job.settings.keyDelay, job.settings.backspaceDelay}));
     if (job.paste) {
         if (job.backspaces > 0)
             pause(job.settings.prePasteDelay);

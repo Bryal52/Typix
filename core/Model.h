@@ -51,6 +51,9 @@ struct Settings {
     int prePasteDelay = 100;
     int injectDelay = 0;              // ms between typed chunks
     int keyDelay = 0;                 // ms between key events
+    // ms between the Backspace events that remove the trigger: editors built on web pages
+    // (VS Code, Jira) lose some when they come 1 ms apart.
+    int backspaceDelay = 5;
     QString pasteShortcut;  // empty: Cmd+V on macOS, Ctrl+V on Windows
     QString wordSeparators = QStringLiteral(" ,.?!;:\r\n\t()[]{}\"'");
     bool showNotifications = true;

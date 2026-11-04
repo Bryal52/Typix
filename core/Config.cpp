@@ -88,6 +88,7 @@ void applySettings(Settings& s, const QVariantMap& m)
     if (has("pre_paste_delay")) s.prePasteDelay = get("pre_paste_delay").toInt();
     if (has("inject_delay")) s.injectDelay = get("inject_delay").toInt();
     if (has("key_delay")) s.keyDelay = get("key_delay").toInt();
+    if (has("backspace_delay")) s.backspaceDelay = get("backspace_delay").toInt();
     if (has("paste_shortcut")) s.pasteShortcut = get("paste_shortcut").toString().trimmed();
     if (has("word_separators")) {
         QString seps;
