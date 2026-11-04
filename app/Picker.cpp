@@ -1,7 +1,6 @@
 #include "Picker.h"
 
 #include "Lang.h"
-#include "Platform.h"
 
 #include <QApplication>
 #include <QCursor>
@@ -78,9 +77,11 @@ public:
 
 Picker::Picker(const QString& placeholder, const QList<Item>& items) : items_(items)
 {
-    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+    // On top of everything, but the application being typed into keeps the focus.
+    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus);
     setAttribute(Qt::WA_TranslucentBackground);
-    setAttribute(Qt::WA_ShowWithoutActivating, false);
+    setAttribute(Qt::WA_ShowWithoutActivating);
+    setAttribute(Qt::WA_MacAlwaysShowToolWindow);
 
     const bool dark = darkTheme();
     auto* panel = new QWidget(this);
@@ -153,50 +154,63 @@ void Picker::filter(const QString& text)
     adjustSize();
 }
 
+bool Picker::handleKey(int key)
+{
+    const int row = list_->currentRow();
+    switch (key) {
+    case Qt::Key_Down:
+        if (row + 1 < list_->count())
+            list_->setCurrentRow(row + 1);
+        return true;
+    case Qt::Key_Up:
+        if (row > 0)
+            list_->setCurrentRow(row - 1);
+        return true;
+    case Qt::Key_PageDown:
+        list_->setCurrentRow(qMin(int(list_->count()) - 1, row + kVisibleRows));
+        return true;
+    case Qt::Key_PageUp:
+        list_->setCurrentRow(qMax(0, row - kVisibleRows));
+        return true;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        if (QListWidgetItem* item = list_->currentItem())
+            finish(item->data(Qt::UserRole + 1).toInt());
+        return true;
+    case Qt::Key_Escape:
+        finish(-1);
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool Picker::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == edit_ && event->type() == QEvent::KeyPress) {
-        auto* key = static_cast<QKeyEvent*>(event);
-        const int row = list_->currentRow();
-        switch (key->key()) {
-        case Qt::Key_Down:
-            if (row + 1 < list_->count())
-                list_->setCurrentRow(row + 1);
-            return true;
-        case Qt::Key_Up:
-            if (row > 0)
-                list_->setCurrentRow(row - 1);
-            return true;
-        case Qt::Key_PageDown:
-            list_->setCurrentRow(qMin(int(list_->count()) - 1, row + kVisibleRows));
-            return true;
-        case Qt::Key_PageUp:
-            list_->setCurrentRow(qMax(0, row - kVisibleRows));
-            return true;
-        case Qt::Key_Return:
-        case Qt::Key_Enter:
-            if (QListWidgetItem* item = list_->currentItem())
-                finish(item->data(Qt::UserRole + 1).toInt());
-            return true;
-        case Qt::Key_Escape:
-            finish(-1);
-            return true;
-        default:
-            break;
-        }
-    }
+    // Keys that arrive the ordinary way, when the list has the focus after all.
+    if (watched == edit_ && event->type() == QEvent::KeyPress && handleKey(static_cast<QKeyEvent*>(event)->key()))
+        return true;
     return QWidget::eventFilter(watched, event);
 }
 
-void Picker::changeEvent(QEvent* event)
+Picker* Picker::current_ = nullptr;
+
+void Picker::key(int key, const QString& text)
 {
-    QWidget::changeEvent(event);
-    if (event->type() == QEvent::ActivationChange) {
-        if (isActiveWindow())
-            armed_ = true;
-        else if (armed_)
-            finish(-1);  // clicked somewhere else
-    }
+    Picker* p = current_;
+    if (!p || p->done_ || p->handleKey(key))
+        return;
+    if (key == Qt::Key_Backspace)
+        p->edit_->backspace();
+    else if (!text.isEmpty() && text.at(0).isPrint())
+        p->edit_->insert(text);
+}
+
+void Picker::click()
+{
+    Picker* p = current_;
+    if (p && !p->done_ && !p->frameGeometry().contains(QCursor::pos()))
+        p->finish(-1);
 }
 
 void Picker::finish(int index)
@@ -228,15 +242,14 @@ int Picker::pick(const QString& placeholder, const QList<Item>& items)
     picker.adjustSize();
     picker.move(area.center().x() - picker.width() / 2, area.top() + area.height() / 4);
     picker.show();
-    platform::activateSelf();
     picker.raise();
-    picker.activateWindow();
-    picker.edit_->setFocus();
+    current_ = &picker;
 
     QEventLoop loop;
     picker.loop_ = &loop;
     if (!picker.done_)
         loop.exec();
+    current_ = nullptr;
     return picker.result_;
 }
 

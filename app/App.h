@@ -3,6 +3,7 @@
 
 #include "Config.h"
 #include "Matcher.h"
+#include "Picker.h"
 #include "Platform.h"
 #include "Renderer.h"
 
@@ -52,9 +53,12 @@ private:
     void onSearch();
     void expand(const Detection& detection);
     // Renders the snippet and inserts it after removing `backspaces` characters.
-    void insert(const Match& match, const Detection& detection, qint64 prevPid);
+    void insert(const Match& match, const Detection& detection, qint64 prevPid, const Settings& settings);
+    void injectWhenFront(qint64 target, const platform::Injection& job);
     void runInjection(const platform::Injection& job);
     QString preview(const Match& match);
+    // The list, with the keyboard listener handing it the keys while it is open.
+    int pick(const QString& placeholder, const QList<Picker::Item>& items);
 
     QString root_;
     Config config_;

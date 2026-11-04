@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QProcess>
 #include <QThread>
+#include <QWidget>
 
 #include <atomic>
 #include <thread>
@@ -110,6 +111,7 @@ struct KeyListener::Impl {
     std::atomic<uint64_t> searchMods{0};
     std::atomic<int> searchKey{-1};
     std::atomic<uint64_t> toggleBits{0};
+    std::atomic<bool> capture{false};
     const bool debug = qEnvironmentVariableIsSet("TYPIX_DEBUG_TAP");
     // Toggle key state, touched only on the listener thread.
     uint64_t lastFlags = 0;
@@ -133,6 +135,12 @@ struct KeyListener::Impl {
             return event;
         if (debug)
             qInfo("tap: event type %d", int(type));
+
+        if (capture && (type == kCGEventKeyDown || type == kCGEventKeyUp)) {
+            if (type == kCGEventKeyDown)
+                captured(event);
+            return nullptr;  // the list is open: the key is Typix's
+        }
 
         switch (type) {
         case kCGEventLeftMouseDown:
@@ -190,6 +198,31 @@ struct KeyListener::Impl {
         return event;
     }
 
+    void captured(CGEventRef event)
+    {
+        if (CGEventGetFlags(event) & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl))
+            return;
+        int key = 0;
+        switch (CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode)) {
+        case 126: key = Qt::Key_Up; break;
+        case 125: key = Qt::Key_Down; break;
+        case 116: key = Qt::Key_PageUp; break;
+        case 121: key = Qt::Key_PageDown; break;
+        case 36: case 76: key = Qt::Key_Return; break;
+        case 53: key = Qt::Key_Escape; break;
+        case 51: key = Qt::Key_Backspace; break;
+        default: break;
+        }
+        QString text;
+        if (!key) {
+            UniChar chars[8];
+            UniCharCount length = 0;
+            CGEventKeyboardGetUnicodeString(event, 8, &length, chars);
+            text = QString::fromUtf16(reinterpret_cast<const char16_t*>(chars), length);
+        }
+        emit owner->capturedKey(key, text);
+    }
+
     void flagsChanged(uint64_t flags)
     {
         const uint64_t mask = toggleBits.load();
@@ -210,7 +243,8 @@ struct KeyListener::Impl {
 
     void run(std::atomic<int>* result)
     {
-        const CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventFlagsChanged)
+        const CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp)
+                                 | CGEventMaskBit(kCGEventFlagsChanged)
                                  | CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown)
                                  | CGEventMaskBit(kCGEventOtherMouseDown);
         tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask,
@@ -281,6 +315,11 @@ void KeyListener::setSearchShortcut(const QString& shortcut)
 void KeyListener::setToggleKey(const QString& key)
 {
     d->toggleBits = toggleMask(key);
+}
+
+void KeyListener::setCapture(bool on)
+{
+    d->capture = on;
 }
 
 // --- Injection ---------------------------------------------------------------------------------
@@ -500,12 +539,25 @@ AppInfo frontApp()
 
 qint64 frontTarget()
 {
+    // Asked from the system each time: NSWorkspace's answer only changes when the main thread
+    // gets to its run loop, and Typix waits for the front application on that very thread.
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    CFTypeRef focused = nullptr;
+    pid_t pid = 0;
+    if (AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute, &focused) == kAXErrorSuccess && focused) {
+        AXUIElementGetPid((AXUIElementRef)focused, &pid);
+        CFRelease(focused);
+    }
+    CFRelease(system);
+    if (pid)
+        return pid;
     NSRunningApplication* app = [NSWorkspace sharedWorkspace].frontmostApplication;
     return app ? app.processIdentifier : 0;
 }
 
 void activateSelf()
 {
+    [NSApp unhide:nil];
     if (@available(macOS 14.0, *))
         [NSApp activate];
     else
@@ -514,18 +566,15 @@ void activateSelf()
 
 void activateTarget(qint64 pid)
 {
-    if (NSRunningApplication* app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid_t(pid)])
-        [app activateWithOptions:NSApplicationActivateAllWindows];
-}
-
-bool waitFront(qint64 pid, int timeoutMs)
-{
-    for (int waited = 0; waited < timeoutMs; waited += 10) {
-        if (frontTarget() == pid)
-            return true;
-        QThread::msleep(10);
-    }
-    return frontTarget() == pid;
+    if (frontTarget() == pid)
+        return;  // the floating list never took it away
+    NSRunningApplication* app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid_t(pid)];
+    if (!app)
+        return;
+    // Since macOS 14 an application may only hand activation over, not take it for another one.
+    if (@available(macOS 14.0, *))
+        [NSApp yieldActivationToApplication:app];
+    [app activateWithOptions:NSApplicationActivateAllWindows];
 }
 
 // --- Launch at login: a LaunchAgent, like Espanso's service ------------------------------------

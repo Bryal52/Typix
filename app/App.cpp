@@ -11,6 +11,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QMenu>
@@ -68,7 +69,9 @@ App::App()
 
     connect(&listener_, &platform::KeyListener::typed, this, &App::onTyped);
     connect(&listener_, &platform::KeyListener::backspace, this, &App::onBackspace);
+    connect(&listener_, &platform::KeyListener::capturedKey, this, &Picker::key);
     connect(&listener_, &platform::KeyListener::reset, this, [this] {
+        Picker::click();
         undo_.armed = false;
         matcher_.reset();
     });
@@ -324,7 +327,7 @@ void App::expand(const Detection& detection)
             items.append({m.label.isEmpty() ? preview(m) : m.label, detection.typed, m.replace});
         }
         popupShown_ = true;
-        const int chosen = Picker::pick(typix::tr("picker.choose"), items);
+        const int chosen = pick(typix::tr("picker.choose"), items);
         qInfo("choice: %d", chosen);
         if (chosen < 0) {
             platform::activateTarget(prevPid);
@@ -333,7 +336,7 @@ void App::expand(const Detection& detection)
         }
         index = detection.matches.at(chosen);
     }
-    insert(config_.matches.at(index), detection, prevPid);
+    insert(config_.matches.at(index), detection, prevPid, settings);
 }
 
 void App::onSearch()
@@ -343,6 +346,7 @@ void App::onSearch()
     busy_ = true;
     popupShown_ = true;
     const qint64 prevPid = platform::frontTarget();
+    const Settings settings = settingsFor(config_, platform::frontApp());
     QList<Picker::Item> items;
     QList<int> indexes;
     for (int i = 0; i < config_.matches.size(); ++i) {
@@ -353,28 +357,24 @@ void App::onSearch()
                       m.searchTerms.join(QLatin1Char(' ')) + QLatin1Char(' ') + m.replace});
         indexes.append(i);
     }
-    const int chosen = Picker::pick(typix::tr("picker.search"), items);
+    const int chosen = pick(typix::tr("picker.search"), items);
     if (chosen < 0) {
         platform::activateTarget(prevPid);
         busy_ = false;
         return;
     }
-    insert(config_.matches.at(indexes.at(chosen)), Detection{}, prevPid);
+    insert(config_.matches.at(indexes.at(chosen)), Detection{}, prevPid, settings);
 }
 
-void App::insert(const Match& match, const Detection& detection, qint64 prevPid)
+void App::insert(const Match& match, const Detection& detection, qint64 prevPid, const Settings& settings)
 {
-    const Settings settings = settingsFor(config_, platform::frontApp());
     Renderer renderer(config_, *this);
     const Rendered out = renderer.render(match, detection.typed, detection.captures);
     for (const QString& w : std::as_const(renderer.warnings))
         qWarning("%s", qUtf8Printable(w));
-    if (popupShown_) {
-        // Give the keyboard back to the application the text is meant for.
-        platform::activateTarget(prevPid);
-        platform::waitFront(prevPid, 1000);
-    }
     if (out.cancelled) {
+        if (popupShown_)
+            platform::activateTarget(prevPid);
         busy_ = false;
         return;
     }
@@ -430,7 +430,30 @@ void App::insert(const Match& match, const Detection& detection, qint64 prevPid)
         pendingUndo_.restore = detection.typed;
         pendingUndo_.settings = settings;
     }
-    runInjection(job);
+    if (popupShown_)
+        injectWhenFront(prevPid, job);
+    else
+        runInjection(job);
+}
+
+// After a list the keyboard goes back to the application first. The event loop keeps running
+// meanwhile: macOS finishes the switch only then, and keys sent earlier land in the wrong place.
+void App::injectWhenFront(qint64 target, const platform::Injection& job)
+{
+    platform::activateTarget(target);
+    auto* timer = new QTimer(this);
+    auto* elapsed = new QElapsedTimer;
+    elapsed->start();
+    connect(timer, &QTimer::timeout, this, [this, timer, elapsed, target, job] {
+        const bool front = platform::frontTarget() == target;
+        if (!front && elapsed->elapsed() < 1500)
+            return;
+        qInfo("focus back: %s after %lld ms", front ? "yes" : "no", elapsed->elapsed());
+        timer->deleteLater();
+        delete elapsed;
+        runInjection(job);
+    });
+    timer->start(10);
 }
 
 void App::runInjection(const platform::Injection& job)
@@ -438,6 +461,15 @@ void App::runInjection(const platform::Injection& job)
     busy_ = true;
     matcher_.reset();
     QMetaObject::invokeMethod(injector_, [this, job] { injector_->run(job); }, Qt::QueuedConnection);
+}
+
+int App::pick(const QString& placeholder, const QList<Picker::Item>& items)
+{
+    popupShown_ = true;
+    listener_.setCapture(true);
+    const int chosen = Picker::pick(placeholder, items);
+    listener_.setCapture(false);
+    return chosen;
 }
 
 QString App::preview(const Match& match)
@@ -459,7 +491,7 @@ std::optional<int> App::choose(const QString& title, const QStringList& labels)
     for (const QString& l : labels)
         items.append({l, QString(), QString()});
     popupShown_ = true;
-    const int chosen = Picker::pick(title.isEmpty() ? typix::tr("picker.choose") : title, items);
+    const int chosen = pick(title.isEmpty() ? typix::tr("picker.choose") : title, items);
     if (chosen < 0)
         return std::nullopt;
     return chosen;

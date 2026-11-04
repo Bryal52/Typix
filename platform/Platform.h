@@ -23,6 +23,8 @@ public:
     void setSearchShortcut(const QString& shortcut);
     // "ALT", "LEFT_CTRL", "OFF": pressed twice quickly, pauses or resumes Typix.
     void setToggleKey(const QString& key);
+    // While on, keys go to capturedKey instead of the application (Typix's list is open).
+    void setCapture(bool on);
 
 signals:
     void typed(const QString& chars);
@@ -30,6 +32,8 @@ signals:
     void reset();          // click, arrows, shortcuts: the typed text is no longer a trigger
     void searchShortcut();
     void toggleKey();
+    // key: Qt::Key_Up / Down / PageUp / PageDown / Return / Escape / Backspace, otherwise 0 with the text.
+    void capturedKey(int key, const QString& text);
 
 private:
     struct Impl;
@@ -59,9 +63,8 @@ AppInfo frontApp();
 qint64 frontTarget();
 // Brings Typix's visible window (the list) to the front and gives it the keyboard.
 void activateSelf();
+
 void activateTarget(qint64 target);
-// Waits until that target is in front again; false after the timeout.
-bool waitFront(qint64 target, int timeoutMs);
 
 bool launchAtLogin();
 void setLaunchAtLogin(bool on);

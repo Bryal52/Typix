@@ -156,6 +156,7 @@ struct KeyListener::Impl {
     std::atomic<unsigned> searchMods{0};
     std::atomic<int> searchKey{-1};
     std::atomic<int> toggleA{0}, toggleB{0};
+    std::atomic<bool> capture{false};
     // Toggle key state, touched only on the hook thread.
     std::vector<bool> held = std::vector<bool>(256, false);
     DWORD lastTogglePress = 0;
@@ -192,6 +193,11 @@ struct KeyListener::Impl {
             held[vk] = isDown;
             return false;
         }
+        if (capture) {
+            if (isDown)
+                captured(vk, k);
+            return true;  // the list is open: the key is Typix's
+        }
         if (!isDown)
             return false;
         otherKeySinceToggle = true;
@@ -218,7 +224,15 @@ struct KeyListener::Impl {
             return false;
         }
 
-        // The character in the layout of the window being typed into.
+        const QString text = characters(vk, k);
+        if (!text.isEmpty())
+            emit owner->typed(text);
+        return false;
+    }
+
+    // The characters of a key in the layout of the window being typed into.
+    static QString characters(DWORD vk, const KBDLLHOOKSTRUCT& k)
+    {
         BYTE state[256] = {};
         auto mark = [&](int key) {
             if (down(key))
@@ -233,8 +247,6 @@ struct KeyListener::Impl {
         wchar_t chars[8];
         // Flag 4: leaves the keyboard state alone, so dead keys keep working in the application.
         const int n = ToUnicodeEx(vk, k.scanCode, state, chars, 8, 4, layout);
-        if (n <= 0)
-            return false;
         QString text;
         for (int i = 0; i < n; ++i) {
             QChar c(char16_t(chars[i]));
@@ -244,9 +256,26 @@ struct KeyListener::Impl {
                 continue;
             text += c;
         }
-        if (!text.isEmpty())
-            emit owner->typed(text);
-        return false;
+        return text;
+    }
+
+    void captured(DWORD vk, const KBDLLHOOKSTRUCT& k)
+    {
+        const unsigned mods = currentMods();
+        if (((mods & ModCtrl) && !(mods & ModAlt)) || (mods & ModWin))
+            return;
+        int key = 0;
+        switch (vk) {
+        case VK_UP: key = Qt::Key_Up; break;
+        case VK_DOWN: key = Qt::Key_Down; break;
+        case VK_PRIOR: key = Qt::Key_PageUp; break;
+        case VK_NEXT: key = Qt::Key_PageDown; break;
+        case VK_RETURN: key = Qt::Key_Return; break;
+        case VK_ESCAPE: key = Qt::Key_Escape; break;
+        case VK_BACK: key = Qt::Key_Backspace; break;
+        default: break;
+        }
+        emit owner->capturedKey(key, key ? QString() : characters(vk, k));
     }
 
     void modifierPressed(int vk)
@@ -342,6 +371,11 @@ void KeyListener::setToggleKey(const QString& key)
     const std::vector<int> keys = toggleKeys(key);
     d->toggleA = keys.size() > 0 ? keys[0] : 0;
     d->toggleB = keys.size() > 1 ? keys[1] : 0;
+}
+
+void KeyListener::setCapture(bool on)
+{
+    d->capture = on;
 }
 
 // --- Injection ---------------------------------------------------------------------------------
@@ -667,15 +701,6 @@ void activateTarget(qint64 target)
         forceForeground(hwnd);
 }
 
-bool waitFront(qint64 target, int timeoutMs)
-{
-    for (int waited = 0; waited < timeoutMs; waited += 10) {
-        if (frontTarget() == target)
-            return true;
-        QThread::msleep(10);
-    }
-    return frontTarget() == target;
-}
 
 // --- Launch at login: the Run key of the current user ------------------------------------------
 
