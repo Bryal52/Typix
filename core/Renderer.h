@@ -34,6 +34,10 @@ public:
     // captures: named groups of a regex trigger.
     Rendered render(const Match& match, const QString& typed = {}, const QHash<QString, QString>& captures = {});
 
+    // First line of the snippet with plain-text globals filled in, for the lists.
+    // Nothing runs: commands and choices stay as {{name}}.
+    QString preview(const Match& match);
+
     // Value of one global variable, as {{name}} would give it ("" and false when there is none).
     std::optional<QString> global(const QString& name);
 

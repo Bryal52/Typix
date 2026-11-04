@@ -141,6 +141,33 @@ Rendered Renderer::render(const Match& match, const QString& typed, const QHash<
     return out;
 }
 
+QString Renderer::preview(const Match& match)
+{
+    if (!match.imagePath.isEmpty())
+        return QFileInfo(match.imagePath).fileName();
+    QString text;
+    for (const QString& line : match.replace.split(QLatin1Char('\n'))) {
+        if (!line.trimmed().isEmpty()) {
+            text = line.trimmed();
+            break;
+        }
+    }
+    QString out;
+    qsizetype last = 0;
+    auto it = placeholder().globalMatch(text);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        out += text.mid(last, m.capturedStart() - last);
+        const VarDef* var = globals_.value(m.captured(1), nullptr);
+        const bool plain = var && (var->type == QLatin1String("echo") || var->type == QLatin1String("date"));
+        const auto value = plain ? global(m.captured(1)) : std::nullopt;
+        out += value ? *value : m.captured(0);
+        last = m.capturedEnd();
+    }
+    out += text.mid(last);
+    return out.left(120);
+}
+
 std::optional<QString> Renderer::global(const QString& name)
 {
     cancelled_ = false;

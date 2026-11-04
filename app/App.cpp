@@ -440,35 +440,10 @@ void App::runInjection(const platform::Injection& job)
     QMetaObject::invokeMethod(injector_, [this, job] { injector_->run(job); }, Qt::QueuedConnection);
 }
 
-// First line of the snippet with plain global variables filled in, for the lists.
 QString App::preview(const Match& match)
 {
-    if (!match.imagePath.isEmpty())
-        return QFileInfo(match.imagePath).fileName();
-    QString text;
-    for (const QString& line : match.replace.split(QLatin1Char('\n'))) {
-        if (!line.trimmed().isEmpty()) {
-            text = line.trimmed();
-            break;
-        }
-    }
-    static const QRegularExpression placeholder(QStringLiteral(R"(\{\{\s*([^{}\s]+?)\s*\}\})"));
     Renderer renderer(config_, *this);
-    QString out;
-    qsizetype last = 0;
-    auto it = placeholder.globalMatch(text);
-    while (it.hasNext()) {
-        const auto m = it.next();
-        out += text.mid(last, m.capturedStart() - last);
-        bool plain = false;
-        for (const VarDef& v : config_.globals)
-            plain = plain || (v.name == m.captured(1) && v.type == QLatin1String("echo"));
-        const auto value = plain ? renderer.global(m.captured(1)) : std::nullopt;
-        out += value ? *value : m.captured(0);
-        last = m.capturedEnd();
-    }
-    out += text.mid(last);
-    return out.left(120);
+    return renderer.preview(match);
 }
 
 // --- RenderHost --------------------------------------------------------------------------------

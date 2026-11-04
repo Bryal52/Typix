@@ -210,9 +210,10 @@ void Picker::finish(int index)
         loop_->quit();
 }
 
-QImage Picker::snapshot(const QString& placeholder, const QList<Item>& items)
+QImage Picker::snapshot(const QString& placeholder, const QList<Item>& items, const QString& filter)
 {
     Picker picker(placeholder, items);
+    picker.edit_->setText(filter);
     picker.adjustSize();
     return picker.grab().toImage();
 }

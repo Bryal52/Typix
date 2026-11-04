@@ -1,51 +1,186 @@
-# Typix
+<p align="center">
+  <img src="docs/icon.png" width="140" alt="Typix">
+</p>
 
-Замена текста по триггерам для macOS и Windows, как Espanso, но с **глобальными переменными**:
-значение пишется один раз в `globals.yml` и подставляется во все шаблоны через `{{имя}}`.
+<h1 align="center">Typix</h1>
 
-## Конфиг
+<p align="center">
+  <b>Замена текста по триггерам для macOS и Windows — как Espanso, но с глобальными переменными</b><br>
+  набрали <code>:sig</code> — получили подпись · одно значение в <code>globals.yml</code> — во всех шаблонах сразу
+</p>
 
-macOS: `~/Library/Application Support/Typix/`, Windows: `%APPDATA%\Typix\` — тот же формат, что у Espanso:
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows" alt="Windows 10 / 11">
+  <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus" alt="C++20">
+  <img src="https://img.shields.io/badge/Qt-6-41CD52?logo=qt" alt="Qt 6">
+  <img src="https://img.shields.io/badge/%D0%BA%D0%BE%D0%BD%D1%84%D0%B8%D0%B3-YAML%20%D0%BA%D0%B0%D0%BA%20%D0%B2%20Espanso-CB171E?logo=yaml&logoColor=white" alt="Конфиг YAML как в Espanso">
+  <a href="https://github.com/Bryal52/Typix/releases/latest"><img src="https://img.shields.io/badge/%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-1.0.0-14B8A6" alt="Версия 1.0.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Bryal52/Typix/releases/latest/download/Typix-1.0.0.dmg"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D0%B4%D0%BB%D1%8F_macOS-1.0.0-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Скачать для macOS" height="36"></a>
+  &nbsp;
+  <a href="https://github.com/Bryal52/Typix/releases/latest/download/Typix-1.0.0-Setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%D0%B4%D0%BB%D1%8F_Windows-1.0.0-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать для Windows" height="36"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Bryal52/Typix/releases/latest/download/Typix-1.0.0-windows-x64-portable.zip">Windows без установки (zip)</a> ·
+  <a href="#english">English</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/search.png" width="640" alt="Поиск по шаблонам">
+</p>
+
+---
+
+## ✨ О программе
+
+Typix живёт в строке меню (на Windows — в трее) и следит за тем, что вы печатаете. Набрали триггер — например `:sig` — и он тут же превращается в нужный текст: подпись, адрес, шаблон баг-репорта, сегодняшнюю дату. Работает в любой программе: в браузере, мессенджере, Jira, почте, редакторе кода.
+
+Формат конфига — тот же, что у Espanso, поэтому переезд занимает минуту. Но есть то, чего Espanso не умеет.
+
+## 🌍 Глобальные переменные — главное отличие
+
+В Espanso одно и то же значение (версия приложения, телефон, модель устройства) приходится вписывать в каждый шаблон. Вышла новая версия — правите весь файл и обязательно что-нибудь пропускаете.
+
+В Typix значение пишется **один раз** в `globals.yml`:
+
+```yaml
+# globals.yml
+version: "2.5.0 (100)"
+device: "iPhone 16 Pro"
+name: "Иван Петров"
+signature: "{{name}}, QA"        # переменные могут ссылаться друг на друга
+
+today:
+  type: date
+  params:
+    format: "%d.%m.%Y"
+```
+
+…и подставляется во **все** шаблоны через `{{имя}}`:
+
+```yaml
+# match/base.yml
+matches:
+  - trigger: ":bug"
+    replace: |
+      Версия приложения: {{version}}
+      Устройство: {{device}}
+      Дата: {{today}}
+      {{signature}}
+```
+
+Поменяли `version` и сохранили файл — Typix сам перечитал конфиг, и все шаблоны уже с новой версией.
+
+## 🚀 Возможности
+
+### ⌨️ Триггеры как в Espanso
+`trigger` и `triggers`, `word` (срабатывает только целым словом), `propagate_case` (`:Sig` → «С уважением», `:SIG` → «С УВАЖЕНИЕМ»), регулярные выражения с именованными группами, `$|$` — где оставить курсор после вставки.
+
+### 🧩 Один триггер — несколько вариантов
+Несколько шаблонов с одинаковым триггером показывают аккуратный список: стрелками выбрали, Enter — вставили.
+
+<p align="center">
+  <img src="docs/screenshots/choice.png" width="560" alt="Выбор варианта для :bug">
+</p>
+
+### 🔎 Поиск по всем шаблонам — ⌥Space / Alt+Space
+Забыли триггер — откройте поиск и найдите шаблон по тексту.
+
+### 🧮 Переменные всех типов Espanso
+
+| Тип | Что подставляет |
+|---|---|
+| `echo` | текст (в `globals.yml` достаточно `имя: значение`) |
+| `date` | дату и время в любом формате, со сдвигом и языком |
+| `shell` / `script` | вывод команды или скрипта |
+| `clipboard` | содержимое буфера обмена |
+| `random` | случайный вариант из списка |
+| `choice` | вариант, выбранный в списке |
+| `match` | результат другого шаблона |
+
+### 📋 Бережно с буфером обмена
+Короткие тексты печатаются, длинные вставляются через буфер обмена — а ваше содержимое буфера потом возвращается на место. Вставленный Typix текст помечен как временный и не попадает в историю буфера.
+
+### ↩️ Backspace отменяет
+Нажали Backspace сразу после замены — вернётся набранный триггер.
+
+### 🔄 Конфиг перечитывается сам
+Сохранили файл — изменения уже работают. Если в YAML ошибка, Typix покажет файл и строку в меню, а всё остальное продолжит работать.
+
+### 🪟 Настройки под программы
+`config/<имя>.yml` с `filter_class`, `filter_exec` или `filter_title` — свои настройки для отдельной программы, например вставка только через буфер в терминале.
+
+## 📁 Где лежит конфиг
+
+| | |
+|---|---|
+| macOS | `~/Library/Application Support/Typix/` |
+| Windows | `%APPDATA%\Typix\` |
 
 | Файл | Что в нём |
 |---|---|
-| `globals.yml` | глобальные переменные: `version: "2.5.0 (100)"` → `{{version}}` в любом шаблоне |
-| `match/*.yml` | шаблоны: `trigger`, `replace`, `vars`, `word`, `propagate_case`, `regex`, `force_mode`, `imports`, `global_vars` … |
+| `globals.yml` | глобальные переменные |
+| `match/*.yml` | шаблоны (`matches`, `imports`, `global_vars`) |
 | `config/default.yml` | настройки: `backend`, `clipboard_threshold`, `search_shortcut`, `toggle_key`, `undo_backspace` … |
-| `config/<имя>.yml` | настройки для отдельных программ (`filter_class` — bundle id на macOS / класс окна на Windows, `filter_exec`, `filter_title`) |
 
-Файлы перечитываются сами после сохранения. Ошибки видны в меню Typix.
+Все пункты — в меню Typix: «Глобальные переменные…», «Шаблоны…», «Настройки…».
 
-Отличия от Espanso:
-- `globals.yml`: простая запись `имя: значение`, переменные могут ссылаться друг на друга (`fio: "{{last_name}} {{first_name}}"`);
-- `global_vars` из любого файла видны во всех файлах, а не только в своём;
-- `form` пока не поддерживается (есть `choice`).
+## 🔁 Переезд с Espanso
 
-Переменные: `echo`, `date`, `shell`, `script`, `clipboard`, `random`, `choice`, `match`.
-Курсор после вставки — `$|$`. Несколько шаблонов с одним триггером — список выбора.
-Поиск по всем шаблонам — ⌥Space.
+Скопируйте папки `config` и `match` из конфига Espanso в папку Typix — и всё заработает как было. Затем вынесите повторяющиеся значения в `globals.yml` и замените их в шаблонах на `{{имя}}`.
 
-## Установка
+Отличия: `global_vars` из любого файла видны во **всех** файлах (в Espanso — только в своём), а `form` пока не поддерживается — вместо неё есть `choice`.
 
-- macOS: `Typix-<версия>.dmg` из релиза. При первом запуске macOS попросит «Универсальный доступ» для Typix — без него он не видит набранные триггеры.
-- Windows: `Typix-<версия>-Setup.exe` (без прав администратора) или portable zip.
+## 📥 Установка
 
-Пункт «Поддержать автора ☕» в меню Typix — по желанию, программа бесплатная.
+**macOS** — откройте `Typix-1.0.0.dmg` и перетащите Typix в «Программы». При первом запуске macOS попросит доступ: *Системные настройки → Конфиденциальность и безопасность → Универсальный доступ → Typix*. Без него Typix не видит набранные триггеры. Перезапуск после выдачи доступа не нужен.
 
-## Сборка
+**Windows** — запустите `Typix-1.0.0-Setup.exe` (права администратора не нужны) или распакуйте portable zip.
+
+Typix сам добавляется в автозапуск; выключить можно в меню — «Запускать при входе».
+
+## 🛠 Сборка из исходников
 
 ```sh
-./build.sh          # macOS: тесты, Typix.app в /Applications, dist/Typix-<версия>.dmg
+./build.sh      # macOS: тесты, Typix.app в /Applications и dist/Typix-<версия>.dmg
 ```
 
-Windows собирается в GitHub Actions (`.github/workflows/windows.yml`, MSYS2 + Qt 6 + Inno Setup).
-Журнал работы: `~/Library/Logs/Typix.log` (macOS).
+Windows собирается в GitHub Actions: MSYS2, Qt 6, Inno Setup (`.github/workflows/windows.yml`).
 
-Проверка конфига без запуска:
+Проверить конфиг без запуска:
 
 ```sh
-/Applications/Typix.app/Contents/MacOS/Typix --check
-/Applications/Typix.app/Contents/MacOS/Typix --render :sig
+Typix --check                  # ошибки и сколько шаблонов и переменных прочитано
+Typix --render :sig            # что вставит триггер
 ```
 
-C++20, Qt 6, yaml-cpp (в `third_party/`).
+C++20 · Qt 6 · yaml-cpp. Ядро (конфиг, триггеры, переменные) общее для обеих систем, отдельно только работа с клавиатурой.
+
+## ☕ Поддержать автора
+
+<img src="resources/donate/kitten.png" width="120" align="right" alt="Котик">
+
+Typix бесплатный и таким останется. Если хочется угостить автора кофе — в меню Typix есть пункт «Поддержать автора ☕». Спасибо!
+
+<br clear="right">
+
+---
+
+<a id="english"></a>
+
+## 🇬🇧 English
+
+**Typix** is a text expander for macOS and Windows that reads Espanso's config format — plus **global variables**. Write a value once in `globals.yml` (`version: "2.5.0"`) and every snippet in every file gets it through `{{version}}`. Change it once, save, done: Typix reloads by itself.
+
+- Espanso-style snippets: `trigger`/`triggers`, `word`, `propagate_case`, regex triggers, `$|$` cursor, `imports`, app-specific configs (`filter_class`, `filter_exec`, `filter_title`).
+- All Espanso variable types: `echo`, `date`, `shell`, `script`, `clipboard`, `random`, `choice`, `match`. Globals may refer to each other.
+- Several snippets with one trigger open a small picker; Alt+Space searches all snippets.
+- Long texts are pasted through the clipboard, and your clipboard is restored afterwards; Backspace right after an expansion brings the trigger back.
+- Config: `~/Library/Application Support/Typix` on macOS, `%APPDATA%\Typix` on Windows. Menu and messages in Russian and English.
+- macOS needs the Accessibility permission (System Settings → Privacy & Security → Accessibility → Typix).
+
+Built with C++20, Qt 6 and yaml-cpp. Donations are completely optional — Typix is free and always will be.

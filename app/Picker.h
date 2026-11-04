@@ -21,7 +21,7 @@ public:
     // Shows the list and waits; returns the index of the chosen item or -1.
     static int pick(const QString& placeholder, const QList<Item>& items);
     // The list as it would look, for checking the design without a screen (--snapshot-picker).
-    static QImage snapshot(const QString& placeholder, const QList<Item>& items);
+    static QImage snapshot(const QString& placeholder, const QList<Item>& items, const QString& filter = {});
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

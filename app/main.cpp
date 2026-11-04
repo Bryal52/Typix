@@ -130,11 +130,24 @@ int main(int argc, char** argv)
     chooseLanguage(root);
     const int snapAt = args.indexOf(QStringLiteral("--snapshot-picker"));
     if (snapAt >= 0 && snapAt + 1 < args.size()) {
+        // --snapshot-picker out.png [trigger | ?filter]: the choice for one trigger, or the search.
         const typix::Config config = typix::loadConfig(root);
+        CliHost host;
+        typix::Renderer renderer(config, host);
+        const QString extra = snapAt + 2 < args.size() ? args.at(snapAt + 2) : QString();
+        const bool search = extra.isEmpty() || extra.startsWith(QLatin1Char('?'));
         QList<typix::Picker::Item> items;
-        for (const typix::Match& m : config.matches)
-            items.append({m.replace.section(QLatin1Char('\n'), 0, 0).left(80), m.triggers.join(QLatin1Char(' ')), {}});
-        return typix::Picker::snapshot(typix::tr("picker.search"), items).save(args.at(snapAt + 1)) ? 0 : 1;
+        for (const typix::Match& m : config.matches) {
+            if (!search && !m.triggers.contains(extra))
+                continue;
+            items.append({m.label.isEmpty() ? renderer.preview(m) : m.label,
+                          search ? m.triggers.join(QStringLiteral("  ")) : extra, m.replace});
+        }
+        return typix::Picker::snapshot(typix::tr(search ? "picker.search" : "picker.choose"), items,
+                                       search ? extra.mid(1) : QString())
+                       .save(args.at(snapAt + 1))
+                   ? 0
+                   : 1;
     }
 
     const int donateAt = args.indexOf(QStringLiteral("--snapshot-donate"));
