@@ -85,6 +85,7 @@ void applySettings(Settings& s, const QVariantMap& m)
     if (has("undo_backspace")) s.undoBackspace = truthy(get("undo_backspace"));
     if (has("preserve_clipboard")) s.preserveClipboard = truthy(get("preserve_clipboard"));
     if (has("restore_clipboard_delay")) s.restoreClipboardDelay = get("restore_clipboard_delay").toInt();
+    if (has("pre_paste_delay")) s.prePasteDelay = get("pre_paste_delay").toInt();
     if (has("inject_delay")) s.injectDelay = get("inject_delay").toInt();
     if (has("key_delay")) s.keyDelay = get("key_delay").toInt();
     if (has("paste_shortcut")) s.pasteShortcut = get("paste_shortcut").toString().trimmed();

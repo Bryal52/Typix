@@ -462,7 +462,28 @@ void pasteContent(const Injection& job)
         Shortcut paste = parseShortcut(job.settings.pasteShortcut);
         if (paste.key < 0)
             paste = parseShortcut(QStringLiteral("CMD+V"));
-        tapKey(CGKeyCode(paste.key), paste.mods, qMax(2, job.settings.keyDelay));
+        // The modifiers are pressed and released as keys of their own, as a person (and Espanso)
+        // does: a lone V carrying the Command flag is handled twice by some web editors.
+        const int delay = qMax(2, job.settings.keyDelay);
+        const std::pair<CGEventFlags, CGKeyCode> modifierKeys[] = {
+            {kCGEventFlagMaskCommand, 55}, {kCGEventFlagMaskShift, 56}, {kCGEventFlagMaskAlternate, 58},
+            {kCGEventFlagMaskControl, 59}};
+        CGEventFlags held = 0;
+        for (const auto& [flag, code] : modifierKeys) {
+            if (paste.mods & flag) {
+                held |= flag;
+                post(CGEventCreateKeyboardEvent(eventSource(), code, true), held);
+                pause(delay);
+            }
+        }
+        tapKey(CGKeyCode(paste.key), held, delay);
+        for (const auto& [flag, code] : modifierKeys) {
+            if (paste.mods & flag) {
+                held &= ~flag;
+                post(CGEventCreateKeyboardEvent(eventSource(), code, false), held);
+                pause(delay);
+            }
+        }
         for (int i = 0; i < job.cursorBack; ++i)
             tapKey(123, 0, 1);
 
@@ -484,6 +505,8 @@ void inject(const Injection& job)
     for (int i = 0; i < job.backspaces; ++i)
         tapKey(51, 0, qMax(1, job.settings.keyDelay));
     if (job.paste) {
+        if (job.backspaces > 0)
+            pause(job.settings.prePasteDelay);
         pasteContent(job);
         return;
     }

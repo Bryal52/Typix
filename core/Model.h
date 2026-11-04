@@ -46,6 +46,9 @@ struct Settings {
     bool undoBackspace = true;
     bool preserveClipboard = true;
     int restoreClipboardDelay = 300;  // ms
+    // ms between removing the trigger and pasting: rich editors (Jira) close their ":" emoji
+    // suggestions only after a moment, and a paste that comes too early lands in them as well.
+    int prePasteDelay = 100;
     int injectDelay = 0;              // ms between typed chunks
     int keyDelay = 0;                 // ms between key events
     QString pasteShortcut;  // empty: Cmd+V on macOS, Ctrl+V on Windows

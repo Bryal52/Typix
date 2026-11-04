@@ -620,6 +620,8 @@ void inject(const Injection& job)
     for (int i = 0; i < job.backspaces; ++i)
         tapKey(VK_BACK, qMax(1, job.settings.keyDelay));
     if (job.paste) {
+        if (job.backspaces > 0)
+            pause(job.settings.prePasteDelay);
         pasteContent(job);
         return;
     }

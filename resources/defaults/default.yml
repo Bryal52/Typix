@@ -21,6 +21,10 @@ undo_backspace: true
 preserve_clipboard: true
 restore_clipboard_delay: 300
 
+# Пауза (мс) между удалением триггера и вставкой. Редакторам вроде Jira нужно время, чтобы
+# закрыть подсказку эмодзи после «:», иначе текст вставится дважды.
+pre_paste_delay: 100
+
 # Уведомления о запуске и перечитывании конфига.
 show_notifications: true
 
