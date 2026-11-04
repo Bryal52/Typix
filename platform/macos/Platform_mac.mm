@@ -455,8 +455,8 @@ void pasteContent(const Injection& job)
                 [item setString:job.html.toNSString() forType:NSPasteboardTypeHTML];
             [item setString:job.text.toNSString() forType:NSPasteboardTypeString];
         }
-        // Clipboard managers skip transient content.
-        [item setData:[NSData data] forType:@"org.nspasteboard.TransientType"];
+        // Only the text itself, as Espanso does: with an extra marker type on the clipboard
+        // (org.nspasteboard.TransientType) Jira in the browser pasted the text twice.
         [pb writeObjects:@[ item ]];
         const NSInteger ours = pb.changeCount;
 
