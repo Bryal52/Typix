@@ -115,7 +115,6 @@ struct KeyListener::Impl {
     std::atomic<uint64_t> toggleBits{0};
     std::atomic<bool> capture{false};
     std::set<int64_t> swallowed;  // keys whose press went to the list (listener thread only)
-    const bool debug = qEnvironmentVariableIsSet("TYPIX_DEBUG_TAP");
     // Toggle key state, touched only on the listener thread.
     uint64_t lastFlags = 0;
     double lastTogglePress = 0;
@@ -136,8 +135,6 @@ struct KeyListener::Impl {
         }
         if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == kOwnEvent)
             return event;
-        if (debug)
-            qInfo("tap: event type %d", int(type));
 
         // While the list is open its keys are Typix's. A key's release is kept back only when its
         // press was: the release of the trigger's last key, which comes after the list opened,
@@ -201,9 +198,6 @@ struct KeyListener::Impl {
                 continue;
             text += c;
         }
-        if (debug)
-            qInfo("tap: key %lld flags %llx chars \"%s\"", code, (unsigned long long)CGEventGetFlags(event),
-                  qUtf8Printable(text));
         if (!text.isEmpty())
             emit owner->typed(text);
         return event;

@@ -304,6 +304,10 @@ std::optional<QString> Renderer::evaluate(const VarDef& var, Scope& scope, int d
     }
 
     // shell and script: a program whose output is the value.
+    if (!var.commandsAllowed) {
+        warnings.append(tr("warn.command_untrusted", {var.name, QDir(config_.root).relativeFilePath(var.source)}));
+        return QString();
+    }
     QString program;
     QStringList args;
     QString nativeArgs;  // cmd.exe reads its command line as is, without Qt's quoting

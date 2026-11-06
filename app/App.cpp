@@ -106,6 +106,9 @@ App::~App()
 void App::start()
 {
     ensureDefaults(root_);
+    // The snippets hold personal data (IDs, phone numbers): other accounts on this computer
+    // have no business reading them.
+    QFile::setPermissions(root_, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     buildMenu();
     tray_.setIcon(trayIcon(false));
     reload(false);

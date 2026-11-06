@@ -49,8 +49,10 @@ jobs:
         run: |
           # The report goes to a file: QtTest output does not reach the MSYS2 console reliably.
           status=0
-          ./build/tst_core.exe -o core.txt,txt || status=1
-          cat core.txt
+          for t in core matcher security ui; do
+            ./build/tst_$t.exe -o $t.txt,txt || status=1
+            cat $t.txt
+          done
           exit $status
 
       - name: Collect Typix with everything it needs

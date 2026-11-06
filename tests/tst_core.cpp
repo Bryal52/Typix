@@ -1,6 +1,7 @@
 // Config, matching and variables, without a keyboard or windows.
 #include "Config.h"
 #include "DateFormat.h"
+#include "Lang.h"
 #include "Matcher.h"
 #include "Renderer.h"
 
@@ -315,6 +316,403 @@ private slots:
         QCOMPARE(visibleLength("abc"), 3);
         QCOMPARE(visibleLength("👍🏽x"), 2);
         QCOMPARE(visibleLength("a\nb"), 3);
+    }
+
+    // --- config ---------------------------------------------------------------------------
+
+    void emptyAndCommentOnlyFiles()
+    {
+        write(root() + "/match/a.yml", "");
+        write(root() + "/match/b.yml", "# только комментарий\n");
+        write(root() + "/globals.yml", "");
+        write(root() + "/config/default.yml", "# nothing\n");
+        const Config c = loadConfig(root());
+        QVERIFY(c.errors.isEmpty());
+        QVERIFY(c.matches.isEmpty());
+    }
+
+    void notAMapIsAnError()
+    {
+        write(root() + "/match/a.yml", "- just\n- a list\n");
+        write(root() + "/globals.yml", "plain text\n");
+        const Config c = loadConfig(root());
+        QCOMPARE(c.errors.size(), 2);
+    }
+
+    void yamlErrorNamesFileAndLine()
+    {
+        write(root() + "/match/broken.yml", "matches:\n  - trigger: \":a\"\n    replace: [unclosed\n");
+        const Config c = loadConfig(root());
+        QCOMPARE(c.errors.size(), 1);
+        QVERIFY2(c.errors.first().startsWith("match/broken.yml:"), qPrintable(c.errors.first()));
+    }
+
+    void missingImportIsAnError()
+    {
+        write(root() + "/match/a.yml", "imports:\n  - \"nope.yml\"\nmatches:\n  - trigger: \":a\"\n    replace: a\n");
+        const Config c = loadConfig(root());
+        QCOMPARE(c.matches.size(), 1);
+        QCOMPARE(c.errors.size(), 1);
+    }
+
+    void nestedFoldersAreRead()
+    {
+        write(root() + "/match/work/jira.yml", "matches:\n  - trigger: \":j\"\n    replace: j\n");
+        write(root() + "/match/work/deep/more.yaml", "matches:\n  - trigger: \":k\"\n    replace: k\n");
+        const Config c = loadConfig(root());
+        QCOMPARE(c.matches.size(), 2);
+    }
+
+    void duplicateGlobalKeepsTheFirst()
+    {
+        write(root() + "/globals.yml", "x: first\n");
+        write(root() + "/match/a.yml", "global_vars:\n  - name: x\n    type: echo\n    params:\n      echo: second\n"
+                                       "matches:\n  - trigger: \":x\"\n    replace: \"{{x}}\"\n");
+        const Config c = loadConfig(root());
+        QCOMPARE(c.warnings.size(), 1);
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.first()).text, QString("first"));
+    }
+
+    void espansoGlobalVarsListInGlobalsFile()
+    {
+        write(root() + "/globals.yml", "global_vars:\n  - name: who\n    type: echo\n    params:\n      echo: QA\n");
+        write(root() + "/match/a.yml", "matches:\n  - trigger: \":w\"\n    replace: \"{{who}}\"\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.first()).text, QString("QA"));
+    }
+
+    void badGlobalShapes()
+    {
+        write(root() + "/globals.yml", "list:\n  - a\n  - b\nmap:\n  no_type: here\nok: fine\n");
+        const Config c = loadConfig(root());
+        QCOMPARE(c.errors.size(), 2);
+        QCOMPARE(c.globals.size(), 1);
+    }
+
+    void unknownVariableTypeIsAnError()
+    {
+        write(root() + "/match/a.yml", "matches:\n  - trigger: \":a\"\n    replace: \"{{v}}\"\n    vars:\n"
+                                       "      - name: v\n        type: teleport\n");
+        const Config c = loadConfig(root());
+        QCOMPARE(c.errors.size(), 1);
+        QCOMPARE(c.matches.size(), 1);
+    }
+
+    void formatsAndImages()
+    {
+        write(root() + "/match/a.yml",
+              "matches:\n"
+              "  - trigger: \":h\"\n    html: \"<b>{{n}}</b>\"\n"
+              "  - trigger: \":m\"\n    markdown: \"**{{n}}**\"\n"
+              "  - trigger: \":i\"\n    image_path: \"$CONFIG/pic.png\"\n");
+        write(root() + "/globals.yml", "n: Typix\n");
+        const Config c = loadConfig(root());
+        QVERIFY(c.errors.isEmpty());
+        FakeHost host;
+        Renderer r(c, host);
+        const Rendered html = r.render(c.matches.at(0));
+        QCOMPARE(html.format, Match::Format::Html);
+        QCOMPARE(html.text, QString("<b>Typix</b>"));
+        QCOMPARE(r.render(c.matches.at(1)).format, Match::Format::Markdown);
+        QCOMPARE(r.render(c.matches.at(2)).imagePath, root() + "/pic.png");
+    }
+
+    void matchOptionsAreRead()
+    {
+        write(root() + "/match/a.yml",
+              "matches:\n  - trigger: \":o\"\n    replace: o\n    force_mode: CLIPBOARD\n    label: Метка\n"
+              "    uppercase_style: capitalize_words\n    left_word: yes\n    search_terms: [one, two]\n");
+        const Config c = loadConfig(root());
+        const Match& m = c.matches.first();
+        QCOMPARE(m.forceMode, QString("clipboard"));
+        QCOMPARE(m.label, QString("Метка"));
+        QCOMPARE(m.uppercaseStyle, QString("capitalize_words"));
+        QVERIFY(m.leftWord);
+        QVERIFY(!m.rightWord);
+        QCOMPARE(m.searchTerms, QStringList({"one", "two"}));
+        QCOMPARE(m.line, 2);
+    }
+
+    void allSettingsAreRead()
+    {
+        write(root() + "/config/default.yml",
+              "enable: false\nbackend: Clipboard\nclipboard_threshold: 7\nsearch_shortcut: CTRL+SHIFT+F\n"
+              "toggle_key: LEFT_ALT\nundo_backspace: no\npreserve_clipboard: off\nrestore_clipboard_delay: 50\n"
+              "pre_paste_delay: 33\npaste_key_hold: 200\ninject_delay: 2\nkey_delay: 3\nbackspace_delay: 9\n"
+              "paste_shortcut: CMD+SHIFT+V\nword_separators: [\" \", \"-\"]\nshow_notifications: false\n"
+              "show_icon: false\nlanguage: EN\nallow_package_commands: true\nauto_restart: true\n");
+        const Settings s = loadConfig(root()).settings;
+        QVERIFY(!s.enable);
+        QCOMPARE(s.backend, QString("clipboard"));
+        QCOMPARE(s.clipboardThreshold, 7);
+        QCOMPARE(s.searchShortcut, QString("CTRL+SHIFT+F"));
+        QCOMPARE(s.toggleKey, QString("LEFT_ALT"));
+        QVERIFY(!s.undoBackspace);
+        QVERIFY(!s.preserveClipboard);
+        QCOMPARE(s.restoreClipboardDelay, 50);
+        QCOMPARE(s.prePasteDelay, 33);
+        QCOMPARE(s.pasteKeyHold, 200);
+        QCOMPARE(s.injectDelay, 2);
+        QCOMPARE(s.keyDelay, 3);
+        QCOMPARE(s.backspaceDelay, 9);
+        QCOMPARE(s.pasteShortcut, QString("CMD+SHIFT+V"));
+        QCOMPARE(s.wordSeparators, QString(" -"));
+        QVERIFY(!s.showNotifications);
+        QVERIFY(!s.showIcon);
+        QCOMPARE(s.language, QString("en"));
+        QVERIFY(s.allowPackageCommands);
+    }
+
+    void defaultsWithoutConfig()
+    {
+        const Settings s = loadConfig(root()).settings;
+        QVERIFY(s.enable);
+        QCOMPARE(s.backend, QString("auto"));
+        QCOMPARE(s.clipboardThreshold, 100);
+        QCOMPARE(s.prePasteDelay, 100);
+        QCOMPARE(s.pasteKeyHold, 120);
+        QCOMPARE(s.backspaceDelay, 5);
+        QVERIFY(!s.allowPackageCommands);
+    }
+
+    void appConfigFilters()
+    {
+        write(root() + "/config/term.yml", "filter_exec: \"Terminal$\"\nbackend: clipboard\n");
+        write(root() + "/config/title.yml", "filter_title: \"Jira\"\npre_paste_delay: 300\n");
+        write(root() + "/config/both.yml", "filter_class: \"edge\"\nfilter_title: \"Grafana\"\nenable: false\n");
+        write(root() + "/config/nofilter.yml", "backend: inject\n");
+        write(root() + "/config/linux.yml", "filter_os: linux\nfilter_class: \".*\"\nenable: false\n");
+        const Config c = loadConfig(root());
+        QCOMPARE(c.appConfigs.size(), 3);
+        QCOMPARE(c.warnings.size(), 1);
+        QCOMPARE(settingsFor(c, {"/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "", ""}).backend,
+                 QString("clipboard"));
+        QCOMPARE(settingsFor(c, {"", "com.microsoft.edgemac", "[MP-1] - Jira"}).prePasteDelay, 300);
+        QVERIFY(settingsFor(c, {"", "com.microsoft.edgemac", "[MP-1] - Jira"}).enable);
+        QVERIFY(!settingsFor(c, {"", "com.microsoft.edgemac", "Logs - Grafana"}).enable);
+        QVERIFY(settingsFor(c, {"", "com.apple.Safari", "Logs - Grafana"}).enable);
+    }
+
+    void invalidFilterRegexIsAnError()
+    {
+        write(root() + "/config/bad.yml", "filter_title: \"(\"\n");
+        QCOMPARE(loadConfig(root()).errors.size(), 1);
+    }
+
+    // --- variables ------------------------------------------------------------------------
+
+    void localOverridesAndChains()
+    {
+        write(root() + "/globals.yml", "a: \"A{{b}}\"\nb: B\nc: \"{{a}}-{{a}}\"\n");
+        write(root() + "/match/x.yml",
+              "matches:\n"
+              "  - trigger: \":c\"\n    replace: \"{{c}}\"\n"
+              "  - trigger: \":l\"\n    replace: \"{{a}}\"\n    vars:\n      - name: b\n        type: echo\n"
+              "        params:\n          echo: local\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.at(0)).text, QString("AB-AB"));
+        // A global that uses {{b}} sees the snippet's own b.
+        QCOMPARE(r.render(c.matches.at(1)).text, QString("Alocal"));
+    }
+
+    void injectVarsOff()
+    {
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":r\"\n    replace: \"{{raw}}\"\n    vars:\n"
+              "      - name: raw\n        type: echo\n        inject_vars: false\n        params:\n          echo: \"{{keep}}\"\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.first()).text, QString("{{keep}}"));
+    }
+
+    void variableRunsOncePerExpansion()
+    {
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":r\"\n    replace: \"{{n}} {{n}}\"\n    vars:\n"
+              "      - name: n\n        type: random\n        params:\n          choices: [a, b, c, d, e, f, g, h]\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        for (int i = 0; i < 50; ++i) {
+            const QStringList parts = r.render(c.matches.first()).text.split(' ');
+            QCOMPARE(parts.size(), 2);
+            QCOMPARE(parts.at(0), parts.at(1));
+        }
+    }
+
+    void randomChoicesAreFilled()
+    {
+        write(root() + "/globals.yml", "who: Typix\n");
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":r\"\n    replace: \"{{n}}\"\n    vars:\n"
+              "      - name: n\n        type: random\n        params:\n          choices: [\"hi {{who}}\"]\n"
+              "  - trigger: \":e\"\n    replace: \"[{{n}}]\"\n    vars:\n"
+              "      - name: n\n        type: random\n        params:\n          choices: []\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.at(0)).text, QString("hi Typix"));
+        QCOMPARE(r.render(c.matches.at(1)).text, QString("[]"));
+    }
+
+    void dateVariableOptions()
+    {
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":d\"\n    replace: \"{{d}}\"\n    vars:\n"
+              "      - name: d\n        type: date\n        params:\n          format: \"%Y-%m-%d\"\n          offset: 86400\n"
+              "  - trigger: \":m\"\n    replace: \"{{m}}\"\n    vars:\n"
+              "      - name: m\n        type: date\n        params:\n          format: \"%B\"\n          locale: ru-RU\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.at(0)).text, QDate::currentDate().addDays(1).toString("yyyy-MM-dd"));
+        QCOMPARE(r.render(c.matches.at(1)).text, QLocale(QLocale::Russian).standaloneMonthName(QDate::currentDate().month()));
+    }
+
+#ifndef Q_OS_WIN
+    void shellOptions()
+    {
+        write(root() + "/match/x.yml",
+              "matches:\n"
+              "  - trigger: \":t\"\n    replace: \"[{{o}}]\"\n    vars:\n      - name: o\n        type: shell\n"
+              "        params:\n          cmd: \"echo '  padded  '\"\n          trim: false\n" SHELL_LINE
+              "  - trigger: \":f\"\n    replace: \"[{{o}}]\"\n    vars:\n      - name: o\n        type: shell\n"
+              "        params:\n          cmd: \"exit 3\"\n" SHELL_LINE);
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QVERIFY(r.render(c.matches.at(0)).text.startsWith("[  padded  "));
+        QCOMPARE(r.render(c.matches.at(1)).text, QString("[]"));
+        QCOMPARE(r.warnings.size(), 1);
+    }
+#endif
+
+#ifndef Q_OS_WIN
+    void scriptGetsConfigPath()
+    {
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":s\"\n    replace: \"{{o}}\"\n    vars:\n      - name: o\n        type: script\n"
+              "        params:\n          args: [\"/bin/echo\", \"%CONFIG%/x\"]\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.first()).text, root() + "/x");
+    }
+
+    void shellSeesEarlierVariables()
+    {
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":s\"\n    replace: \"{{a}}|{{o}}\"\n    vars:\n"
+              "      - name: a\n        type: echo\n        params:\n          echo: first\n"
+              "      - name: o\n        type: shell\n        params:\n          cmd: \"echo $TYPIX_A $ESPANSO_A\"\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.first()).text, QString("first|first first"));
+    }
+#endif
+
+    void choiceCancelStopsEverything()
+    {
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":c\"\n    replace: \"{{a}} {{b}}\"\n    vars:\n"
+              "      - name: a\n        type: choice\n        params:\n          values: [x, y]\n"
+              "      - name: b\n        type: clipboard\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        host.answer = -1;
+        Renderer r(c, host);
+        QVERIFY(r.render(c.matches.first()).cancelled);
+        host.answer = 1;
+        QCOMPARE(r.render(c.matches.first()).text, QString("y from clipboard"));
+    }
+
+    void cursorWithCase()
+    {
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":hi\"\n    replace: \"hello $|$world\"\n    propagate_case: true\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        const Rendered out = r.render(c.matches.first(), ":HI");
+        QCOMPARE(out.text, QString("HELLO WORLD"));
+        QCOMPARE(out.cursorBack, 5);
+    }
+
+    void htmlHasNoCursorMove()
+    {
+        write(root() + "/match/x.yml", "matches:\n  - trigger: \":h\"\n    html: \"<b>a$|$b</b>\"\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        const Rendered out = r.render(c.matches.first());
+        QCOMPARE(out.text, QString("<b>ab</b>"));
+        QCOMPARE(out.cursorBack, 0);
+    }
+
+    void previewFillsPlainGlobalsOnly()
+    {
+        write(root() + "/globals.yml", "v: \"3.21\"\nsh:\n  type: shell\n  params:\n    cmd: \"echo should-not-run\"\n");
+        write(root() + "/match/x.yml",
+              "matches:\n  - trigger: \":p\"\n    replace: \"\\n\\n  Версия {{v}} {{sh}}\\nвторая строка\"\n");
+        const Config c = loadConfig(root());
+        FakeHost host;
+        Renderer r(c, host);
+        QCOMPARE(r.preview(c.matches.first()), QString("Версия 3.21 {{sh}}"));
+    }
+
+    void capitalizeWords()
+    {
+        QCOMPARE(applyCase("hello big world", ":hw", ":HW", "capitalize_words"), QString("Hello Big World"));
+        QCOMPARE(applyCase("hello big world", ":hw", ":HW", "capitalize"), QString("Hello big world"));
+        QCOMPARE(applyCase("hello", ":hw", ":Hw", "uppercase"), QString("Hello"));
+        QCOMPARE(applyCase("hello", ":hw", ":hw", "uppercase"), QString("hello"));
+        QCOMPARE(applyCase("привет", ":пр", ":ПР", "uppercase"), QString("ПРИВЕТ"));
+        QCOMPARE(applyCase("123 go", ":1", ":1", "uppercase"), QString("123 go"));
+    }
+
+    // --- dates, texts, lengths ------------------------------------------------------------
+
+    void moreDateFormats()
+    {
+        const QDateTime t(QDate(2026, 1, 5), QTime(23, 7, 9, 45));
+        const QLocale en(QLocale::English);
+        QCOMPARE(formatDate(t, "%e|%k|%l|%P|%j|%u|%w|%C|%_d", en), QString(" 5|23|11|pm|005|1|1|20| 5"));
+        QCOMPARE(formatDate(t, "%F %T %R %D", en), QString("2026-01-05 23:07:09 23:07 01/05/26"));
+        QCOMPARE(formatDate(t, "%a %b %h", en), QString("Mon Jan Jan"));
+        QCOMPARE(formatDate(t, "%f", en), QString("045000000"));
+        QCOMPARE(formatDate(t, "%q %", en), QString("%q %"));
+        QCOMPARE(formatDate(t, "%n%t", en), QString("\n\t"));
+        QCOMPARE(formatDate(t, "%A", QLocale(QLocale::Russian)), QString("понедельник"));
+        QVERIFY(formatDate(t, "%z", en).size() == 5);
+        QVERIFY(formatDate(t, "%:z", en).contains(':'));
+        QCOMPARE(formatDate(t, "%s", en), QString::number(t.toSecsSinceEpoch()));
+    }
+
+    void langFallback()
+    {
+        QCOMPARE(typix::tr("no.such.key"), QString("no.such.key"));
+        QCOMPARE(typix::tr("no.such.key", {"a", "b"}), QString("no.such.key: a, b"));
+        loadLanguage(R"({"k": "%1 и %2"})");
+        QCOMPARE(typix::tr("k", {"раз", "два"}), QString("раз и два"));
+        loadLanguage("not json");
+        QCOMPARE(typix::tr("k"), QString("k"));
+    }
+
+    void graphemes()
+    {
+        QCOMPARE(visibleLength(""), 0);
+        QCOMPARE(visibleLength("🇺🇿🇷🇺"), 2);          // flags
+        QCOMPARE(visibleLength("е́ж"), 2);          // combining accent
+        QCOMPARE(visibleLength("👨‍👩‍👧"), 1);            // family emoji
+        QCOMPARE(visibleLength("\r\n"), 1);
     }
 };
 

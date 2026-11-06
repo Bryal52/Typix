@@ -16,6 +16,9 @@ struct VarDef {
     QVariantMap params;  // the "params:" mapping as it was written
     bool injectVars = true;  // {{other}} inside params is filled in first
     QString source;      // file it came from, for messages
+    // shell / script run only when this is set: the file belongs to the person and nobody else
+    // can change it, and it is not a downloaded package (see Config::loadConfig).
+    bool commandsAllowed = true;
 };
 
 struct Match {
@@ -64,6 +67,9 @@ struct Settings {
     bool showNotifications = true;
     bool showIcon = true;
     QString language;  // "", "ru", "en"
+    // Espanso packages (match/packages) come from other people: their shell / script variables
+    // stay off unless this is turned on.
+    bool allowPackageCommands = false;
 };
 
 // config/<name>.yml with filters: used while the matching application is in front.

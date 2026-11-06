@@ -31,10 +31,28 @@ add_library(typix_core STATIC
 target_include_directories(typix_core PUBLIC core)
 target_link_libraries(typix_core PUBLIC Qt6::Core PRIVATE yaml)
 
+# Address and undefined-behaviour checks for the tests: cmake -DTYPIX_SANITIZE=ON
+option(TYPIX_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+if(TYPIX_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 enable_testing()
 add_executable(tst_core tests/tst_core.cpp)
 target_link_libraries(tst_core PRIVATE typix_core Qt6::Test)
 add_test(NAME core COMMAND tst_core)
+add_executable(tst_matcher tests/tst_matcher.cpp tests/reference/ReferenceMatcher.cpp tests/reference/ReferenceMatcher.h)
+target_include_directories(tst_matcher PRIVATE tests)
+target_link_libraries(tst_matcher PRIVATE typix_core Qt6::Test)
+add_test(NAME matcher COMMAND tst_matcher)
+add_executable(tst_security tests/tst_security.cpp)
+target_link_libraries(tst_security PRIVATE typix_core Qt6::Test)
+add_test(NAME security COMMAND tst_security)
+add_executable(tst_ui tests/tst_ui.cpp app/Picker.cpp app/Picker.h)
+target_include_directories(tst_ui PRIVATE app)
+target_link_libraries(tst_ui PRIVATE typix_core Qt6::Widgets Qt6::Test)
+add_test(NAME ui COMMAND tst_ui)
 
 add_executable(makeicon tools/makeicon.cpp app/Logo.cpp)
 target_include_directories(makeicon PRIVATE app)

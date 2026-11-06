@@ -2,52 +2,87 @@
 
 #include "Renderer.h"
 
+#include <algorithm>
+
 namespace typix {
 
 namespace {
-const int kKeep = 256;  // characters remembered; longer triggers are not supported
+// Characters remembered when regex triggers need the whole recent text; longer is cut to kKeep.
+const int kKeep = 256;
 }
 
 void Matcher::setConfig(const Config* config)
 {
+    reset();
     config_ = config;
+    exact_.clear();
+    folded_.clear();
+    prefixes_.clear();
+    foldedPrefixes_.clear();
+    wordTriggers_.clear();
+    foldedWordTriggers_.clear();
+    lengths_.clear();
+    regexMatches_.clear();
     regexes_.clear();
-    buffer_.clear();
+    starts_.clear();
+    prefixMode_ = true;
     if (!config_)
         return;
-    prefixMode_ = true;
-    starts_.clear();
-    before_ = QChar();
-    for (const Match& m : config_->matches) {
+    for (int i = 0; i < config_->matches.size(); ++i) {
+        const Match& m = config_->matches.at(i);
         regexes_.append(m.regex.isEmpty() ? QRegularExpression()
                                           : QRegularExpression(QStringLiteral("(?:%1)$").arg(m.regex)));
-        if (!m.regex.isEmpty())
+        if (!m.regex.isEmpty()) {
             prefixMode_ = false;
-        for (const QString& t : m.triggers) {
+            regexMatches_.append(i);
+        }
+        for (int order = 0; order < m.triggers.size(); ++order) {
+            const QString& t = m.triggers.at(order);
+            const Entry entry{i, order, m.leftWord, m.rightWord};
+            const QString key = m.propagateCase ? t.toCaseFolded() : t;
+            (m.propagateCase ? folded_ : exact_)[key].append(entry);
+            QSet<QString>& prefixes = m.propagateCase ? foldedPrefixes_ : prefixes_;
+            for (int k = 1; k <= key.size(); ++k)
+                prefixes.insert(key.left(k));
+            if (m.rightWord)
+                (m.propagateCase ? foldedWordTriggers_ : wordTriggers_).insert(key);
+            if (!lengths_.contains(int(t.size())))
+                lengths_.append(int(t.size()));
             const QChar first = t.at(0);
-            for (QChar c : {first, m.propagateCase ? first.toUpper() : first, m.propagateCase ? first.toLower() : first}) {
-                if (!starts_.contains(c))
+            for (QChar c : {first, first.toUpper(), first.toLower()}) {
+                if ((c == first || m.propagateCase) && !starts_.contains(c))
                     starts_ += c;
             }
         }
     }
+    std::sort(lengths_.begin(), lengths_.end(), std::greater<int>());
 }
 
 bool Matcher::leadsToTrigger(const QString& text) const
 {
-    for (const Match& m : config_->matches) {
-        const Qt::CaseSensitivity cs = m.propagateCase ? Qt::CaseInsensitive : Qt::CaseSensitive;
-        for (const QString& t : m.triggers) {
-            if (t.startsWith(text, cs) || (m.rightWord && text.size() == t.size() + 1 && text.startsWith(t, cs)))
-                return true;
-        }
-    }
-    return false;
+    if (prefixes_.contains(text) || wordTriggers_.contains(text.chopped(1)))
+        return true;
+    if (foldedPrefixes_.isEmpty())
+        return false;
+    const QString folded = text.toCaseFolded();
+    return foldedPrefixes_.contains(folded) || foldedWordTriggers_.contains(folded.chopped(1));
 }
 
 bool Matcher::isSeparator(QChar c) const
 {
     return config_ && config_->settings.wordSeparators.contains(c);
+}
+
+void Matcher::wipe()
+{
+    buffer_.fill(QChar(0));
+    buffer_.clear();
+}
+
+void Matcher::reset()
+{
+    wipe();
+    before_ = QChar();
 }
 
 void Matcher::backspace()
@@ -63,8 +98,11 @@ std::optional<Detection> Matcher::feed(const QString& chars)
         return std::nullopt;
     if (!prefixMode_) {
         buffer_ += chars;
-        if (buffer_.size() > kKeep * 2)
-            buffer_ = buffer_.right(kKeep);
+        if (buffer_.size() > kKeep * 2) {
+            const QString kept = buffer_.right(kKeep);
+            wipe();
+            buffer_ = kept;
+        }
         return check();
     }
     for (const QChar c : chars) {
@@ -79,7 +117,7 @@ std::optional<Detection> Matcher::feed(const QString& chars)
             continue;
         // This text leads nowhere; the last character may start a new trigger ("::tst").
         const QChar last = buffer_.size() > 1 ? buffer_.at(buffer_.size() - 2) : before_;
-        buffer_.clear();
+        wipe();
         before_ = last;
         if (starts_.contains(c)) {
             buffer_ = c;
@@ -94,9 +132,12 @@ std::optional<Detection> Matcher::feed(const QString& chars)
 
 std::optional<Detection> Matcher::check()
 {
+    if (buffer_.isEmpty())
+        return std::nullopt;
     const bool endsWithSeparator = isSeparator(buffer_.back());
     struct Hit {
         int match;
+        int order;          // triggers first in the snippet's order, then its regex
         qsizetype start;    // where the trigger begins in the buffer
         qsizetype length;   // trigger length without the separator
         QString trailing;
@@ -104,43 +145,51 @@ std::optional<Detection> Matcher::check()
     };
     QList<Hit> hits;
 
-    for (int i = 0; i < config_->matches.size(); ++i) {
-        const Match& m = config_->matches.at(i);
-        const Qt::CaseSensitivity cs = m.propagateCase ? Qt::CaseInsensitive : Qt::CaseSensitive;
-        for (const QString& t : m.triggers) {
-            QString trailing;
-            qsizetype end = buffer_.size();
-            if (m.rightWord) {
-                // A word trigger fires on the separator after it.
-                if (!endsWithSeparator)
+    auto look = [&](const QString& candidate, qsizetype start, bool wordEnd) {
+        auto consider = [&](const QList<Entry>& entries) {
+            for (const Entry& e : entries) {
+                if (e.rightWord != wordEnd)
                     continue;
-                trailing = buffer_.right(1);
-                end -= 1;
+                if (e.leftWord && start > 0 && !isSeparator(buffer_.at(start - 1)))
+                    continue;
+                if (e.leftWord && start == 0 && !before_.isNull() && !isSeparator(before_))
+                    continue;
+                hits.append({e.match, e.order, start, candidate.size(), wordEnd ? buffer_.right(1) : QString(), {}});
             }
-            if (end < t.size() || QStringView(buffer_).left(end).right(t.size()).compare(t, cs) != 0)
-                continue;
-            const qsizetype start = end - t.size();
-            if (m.leftWord && start > 0 && !isSeparator(buffer_.at(start - 1)))
-                continue;
-            if (m.leftWord && start == 0 && !before_.isNull() && !isSeparator(before_))
-                continue;
-            hits.append({i, start, t.size(), trailing, {}});
+        };
+        if (auto it = exact_.constFind(candidate); it != exact_.cend())
+            consider(*it);
+        if (!folded_.isEmpty()) {
+            if (auto it = folded_.constFind(candidate.toCaseFolded()); it != folded_.cend())
+                consider(*it);
         }
-        if (regexes_.at(i).isValid() && !m.regex.isEmpty()) {
-            const auto rm = regexes_.at(i).match(buffer_);
-            if (rm.hasMatch() && rm.capturedLength() > 0) {
-                Hit hit{i, rm.capturedStart(), rm.capturedLength(), {}, {}};
-                for (const QString& name : regexes_.at(i).namedCaptureGroups()) {
-                    if (!name.isEmpty())
-                        hit.captures.insert(name, rm.captured(name));
-                }
-                hits.append(hit);
+    };
+    const qsizetype size = buffer_.size();
+    for (int length : std::as_const(lengths_)) {
+        if (size >= length)
+            look(buffer_.right(length), size - length, false);
+        // A word trigger fires on the separator after it.
+        if (endsWithSeparator && size >= length + 1)
+            look(buffer_.mid(size - 1 - length, length), size - 1 - length, true);
+    }
+    for (int i : std::as_const(regexMatches_)) {
+        const auto rm = regexes_.at(i).match(buffer_);
+        if (rm.hasMatch() && rm.capturedLength() > 0) {
+            Hit hit{i, 1 << 20, rm.capturedStart(), rm.capturedLength(), {}, {}};
+            for (const QString& name : regexes_.at(i).namedCaptureGroups()) {
+                if (!name.isEmpty())
+                    hit.captures.insert(name, rm.captured(name));
             }
+            hits.append(hit);
         }
     }
     if (hits.isEmpty())
         return std::nullopt;
 
+    // In snippet order, as the config lists them.
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
+        return a.match != b.match ? a.match < b.match : a.order < b.order;
+    });
     // The longest trigger wins; snippets sharing exactly that trigger become a choice.
     const Hit* best = &hits.first();
     for (const Hit& h : hits) {
@@ -157,7 +206,7 @@ std::optional<Detection> Matcher::check()
             && buffer_.mid(h.start, h.length).compare(d.typed, Qt::CaseInsensitive) == 0)
             d.matches.append(h.match);
     }
-    buffer_.clear();
+    wipe();
     before_ = QChar();
     return d;
 }

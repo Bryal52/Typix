@@ -14,6 +14,10 @@
 
 #include <algorithm>
 
+#ifndef Q_OS_WIN
+#include <unistd.h>
+#endif
+
 namespace typix {
 
 QString defaultRoot()
@@ -101,6 +105,7 @@ void applySettings(Settings& s, const QVariantMap& m)
     if (has("show_notifications")) s.showNotifications = truthy(get("show_notifications"));
     if (has("show_icon")) s.showIcon = truthy(get("show_icon"));
     if (has("language")) s.language = get("language").toString().trimmed().toLower();
+    if (has("allow_package_commands")) s.allowPackageCommands = truthy(get("allow_package_commands"));
 }
 
 class Loader {
@@ -117,9 +122,45 @@ public:
 private:
     Config& cfg;
     QSet<QString> loadedMatchFiles;
+    QHash<QString, bool> commandTrust;
     QSet<QString> globalNames;
 
     QString shown(const QString& path) const { return QDir(cfg.root).relativeFilePath(path); }
+
+    // Commands are a way to run anything at all; they are taken only from files that are the
+    // person's own: inside the config folder, owned by them and writable by nobody else (nor is
+    // any folder on the way), and not a package someone else wrote.
+    bool commandsAllowedIn(const QString& path)
+    {
+        if (auto it = commandTrust.constFind(path); it != commandTrust.cend())
+            return *it;
+        const bool allowed = checkCommandTrust(path);
+        commandTrust.insert(path, allowed);
+        return allowed;
+    }
+
+    bool checkCommandTrust(const QString& path) const
+    {
+        const QString root = QFileInfo(cfg.root).canonicalFilePath();
+        const QString file = QFileInfo(path).canonicalFilePath();
+        if (root.isEmpty() || file.isEmpty() || !file.startsWith(root + QLatin1Char('/')))
+            return false;
+        const QString packages = root + QStringLiteral("/match/packages/");
+        if (file.startsWith(packages) && !cfg.settings.allowPackageCommands)
+            return false;
+#ifndef Q_OS_WIN
+        for (QString p = file; p.size() >= root.size(); p = QFileInfo(p).path()) {
+            const QFileInfo info(p);
+            if (info.ownerId() != uint(getuid()))
+                return false;
+            if (info.permissions() & (QFile::WriteGroup | QFile::WriteOther))
+                return false;
+            if (p == root)
+                break;
+        }
+#endif
+        return true;
+    }
 
     void error(const QString& file, int line, const QString& message)
     {
@@ -157,8 +198,8 @@ private:
         for (const QString& name : names) {
             const QString path = dir.filePath(name);
             YAML::Node doc;
-            if (!read(path, doc) || !doc)
-                continue;
+            if (!read(path, doc) || !doc || doc.IsNull())
+                continue;  // missing, unreadable or only comments
             if (!doc.IsMap()) {
                 error(path, lineOf(doc), tr("err.not_map"));
                 continue;
@@ -199,6 +240,7 @@ private:
         v.name = scalar(n["name"]).trimmed();
         v.type = scalar(n["type"]).trimmed().toLower();
         v.source = file;
+        v.commandsAllowed = commandsAllowedIn(file);
         if (v.name.isEmpty()) {
             error(file, lineOf(n), tr("err.var_name"));
             return false;
@@ -260,6 +302,7 @@ private:
             VarDef v;
             v.name = name;
             v.source = path;
+            v.commandsAllowed = commandsAllowedIn(path);
             if (value.IsScalar() || value.IsNull()) {
                 v.type = QStringLiteral("echo");
                 v.params.insert(QStringLiteral("echo"), scalar(value));

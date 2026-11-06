@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLocale>
 #include <QLockFile>
 #include <QTextStream>
@@ -37,11 +38,18 @@ void chooseLanguage(const QString& root)
 // ~/Library/Logs/Typix.log: what happened, never what was typed. Starts over above 1 MB.
 void logToFile(QtMsgType type, const QMessageLogContext&, const QString& message)
 {
+#ifdef Q_OS_WIN
+    static QFile file(QDir::fromNativeSeparators(qEnvironmentVariable("LOCALAPPDATA")) + QStringLiteral("/Typix/typix.log"));
+#else
     static QFile file(QDir::homePath() + QStringLiteral("/Library/Logs/Typix.log"));
+#endif
     if (!file.isOpen()) {
+        QDir().mkpath(QFileInfo(file).path());
         const bool big = file.size() > 1024 * 1024;
         if (!file.open(QIODevice::WriteOnly | (big ? QIODevice::Truncate : QIODevice::Append)))
             return;
+        // Only the person can read it: it names the triggers that were used.
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
     }
     const char* level = type == QtInfoMsg ? "info" : type == QtDebugMsg ? "debug" : type == QtWarningMsg ? "warn" : "error";
     file.write(QStringLiteral("%1 %2 %3\n").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")),

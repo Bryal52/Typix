@@ -17,6 +17,16 @@
 - Донат: пункт меню «Поддержать автора ☕» → окно с котиком (resources/donate/kitten.png, рисует tools/makekitten.cpp) и картами (donate.json).
 - Windows: platform/windows/Platform_win.cpp (WH_KEYBOARD_LL, SendInput, буфер обмена Win32, автозапуск через HKCU Run), конфиг %APPDATA%\Typix, сборка — GitHub Actions + Inno Setup.
 
+## Безопасность и скорость (2026-11-06)
+- Matcher на хэш-таблицах: 0,2 мкс на клавишу при 1000 триггерах (было 12,6). Старая версия лежит в
+  tests/reference и сверяется с новой на случайном наборе.
+- Обычный набор не запоминается (только от первого символа триггера), память затирается.
+- Режим записи нажатий в журнал удалён; журнал и папка конфига — только для владельца.
+- shell/script — только из своих файлов (владелец, никто другой не пишет, не match/packages).
+- Подпись: без требования «только идентификатор» (любое приложение с тем же id получило бы доступ);
+  Hardened Runtime; своя подпись — tools/make-signing-identity.sh.
+- Тесты: tst_core, tst_matcher, tst_security, tst_ui (offscreen); сборка с ASan/UBSan — TYPIX_SANITIZE.
+
 ## Потом
 - form (формы с полями).
 - Окно редактирования глобальных переменных.
