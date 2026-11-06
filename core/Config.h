@@ -11,6 +11,9 @@ QString defaultRoot();
 // file and line; everything that could be read is still used.
 Config loadConfig(const QString& root);
 
+// Only config/default.yml: enough to know the language before anything else is read.
+Settings loadSettings(const QString& root);
+
 // What the frontmost application looks like, for the filters of app-specific configs.
 struct AppInfo {
     QString exec;      // full path of the executable

@@ -15,7 +15,12 @@ rm -rf dist
 mkdir -p dist
 cp -R build-release/Typix.app dist/
 /opt/homebrew/opt/qtbase/bin/macdeployqt dist/Typix.app -always-overwrite
-rm -rf dist/Typix.app/Contents/PlugIns/iconengines dist/Typix.app/Contents/PlugIns/imageformats/libqsvg.dylib
+# Typix draws its pictures itself and reads only PNG (built into QtGui); pasted images go through
+# AppKit. The image format plugins and the libraries only they use are dead weight.
+rm -rf dist/Typix.app/Contents/PlugIns/iconengines dist/Typix.app/Contents/PlugIns/imageformats
+for lib in libjpeg libtiff libwebp libwebpdemux libwebpmux libsharpyuv liblzma; do
+    rm -f dist/Typix.app/Contents/Frameworks/$lib.*dylib
+done
 
 # The Accessibility permission belongs to the signature. With a local signing identity (made once
 # by tools/make-signing-identity.sh) it survives rebuilds; without one the signature is ad hoc and

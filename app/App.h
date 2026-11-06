@@ -57,7 +57,6 @@ private:
     void insert(const Match& match, const Detection& detection, qint64 prevPid, const Settings& settings);
     void injectWhenFront(qint64 target, const platform::Injection& job);
     void runInjection(const platform::Injection& job);
-    QString preview(const Match& match);
     // The list, with the keyboard listener handing it the keys while it is open.
     int pick(const QString& placeholder, const QList<Picker::Item>& items);
 

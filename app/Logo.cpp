@@ -97,7 +97,15 @@ QImage appIcon(int size)
     return img;
 }
 
+static QIcon drawTrayIcon(bool paused);
+
 QIcon trayIcon(bool paused)
+{
+    static const QIcon icons[2] = {drawTrayIcon(false), drawTrayIcon(true)};
+    return icons[paused ? 1 : 0];
+}
+
+static QIcon drawTrayIcon(bool paused)
 {
 #ifndef Q_OS_MACOS
     // The Windows taskbar has no template icons: the colour logo, faded while paused.

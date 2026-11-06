@@ -48,7 +48,7 @@ void ensureDefaults(const QString& root)
             continue;
         QDir().mkpath(QFileInfo(target).path());
         QFile::copy(from, target);
-        QFile::setPermissions(target, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther);
+        QFile::setPermissions(target, QFile::ReadOwner | QFile::WriteOwner);
     }
 }
 
@@ -84,6 +84,10 @@ App::App()
     reloadTimer_.setSingleShot(true);
     reloadTimer_.setInterval(300);
     connect(&reloadTimer_, &QTimer::timeout, this, [this] {
+        if (busy_) {
+            reloadTimer_.start();
+            return;
+        }
         if (configSignature() == signature_) {
             watchFiles();  // a file replaced by an editor drops out of the watcher
             return;
@@ -154,6 +158,12 @@ void App::tryListen()
 
 void App::reload(bool announce)
 {
+    // Not in the middle of an expansion: the list and the insertion refer to the snippets by
+    // their place in the config, and a new config would mix them up. It comes right after.
+    if (busy_) {
+        reloadTimer_.start();
+        return;
+    }
     qInfo("config: reading %s", qUtf8Printable(root_));
     config_ = loadConfig(root_);
     matcher_.setConfig(&config_);
@@ -331,9 +341,8 @@ void App::expand(const Detection& detection)
     busy_ = true;
     popupShown_ = false;
     const qint64 prevPid = platform::frontTarget();
-    int index = detection.matches.first();
     if (detection.matches.size() == 1) {
-        insert(config_.matches.at(index), detection, prevPid, settings);
+        insert(config_.matches.at(detection.matches.first()), detection, prevPid, settings);
         return;
     }
 
@@ -347,10 +356,13 @@ void App::expand(const Detection& detection)
     Detection removed = detection;
     removed.deleteCount = 0;
 
+    QList<Match> candidates;
     QList<Picker::Item> items;
+    Renderer previews(config_, *this);
     for (int i : detection.matches) {
         const Match& m = config_.matches.at(i);
-        items.append({m.label.isEmpty() ? preview(m) : m.label, detection.typed, m.replace});
+        candidates.append(m);
+        items.append({m.label.isEmpty() ? previews.preview(m) : m.label, detection.typed, m.replace});
     }
     const int chosen = pick(typix::tr("picker.choose"), items);
     qInfo("choice: %d", chosen);
@@ -362,8 +374,7 @@ void App::expand(const Detection& detection)
         injectWhenFront(prevPid, restore);
         return;
     }
-    index = detection.matches.at(chosen);
-    insert(config_.matches.at(index), removed, prevPid, settings);
+    insert(candidates.at(chosen), removed, prevPid, settings);
 }
 
 void App::onSearch()
@@ -376,11 +387,12 @@ void App::onSearch()
     const Settings settings = settingsFor(config_, platform::frontApp());
     QList<Picker::Item> items;
     QList<int> indexes;
+    Renderer previews(config_, *this);
     for (int i = 0; i < config_.matches.size(); ++i) {
         const Match& m = config_.matches.at(i);
         if (m.triggers.isEmpty())
             continue;
-        items.append({m.label.isEmpty() ? preview(m) : m.label, m.triggers.join(QStringLiteral("  ")),
+        items.append({m.label.isEmpty() ? previews.preview(m) : m.label, m.triggers.join(QStringLiteral("  ")),
                       m.searchTerms.join(QLatin1Char(' ')) + QLatin1Char(' ') + m.replace});
         indexes.append(i);
     }
@@ -390,7 +402,8 @@ void App::onSearch()
         busy_ = false;
         return;
     }
-    insert(config_.matches.at(indexes.at(chosen)), Detection{}, prevPid, settings);
+    const Match chosenMatch = config_.matches.at(indexes.at(chosen));
+    insert(chosenMatch, Detection{}, prevPid, settings);
 }
 
 void App::insert(const Match& match, const Detection& detection, qint64 prevPid, const Settings& settings)
@@ -400,6 +413,14 @@ void App::insert(const Match& match, const Detection& detection, qint64 prevPid,
     for (const QString& w : std::as_const(renderer.warnings))
         qWarning("%s", qUtf8Printable(w));
     if (out.cancelled) {
+        if (!detection.typed.isEmpty() && detection.deleteCount == 0) {
+            // The trigger went away before the list of snippets; it comes back.
+            platform::Injection restore;
+            restore.settings = settings;
+            restore.text = detection.typed + detection.trailing;
+            injectWhenFront(prevPid, restore);
+            return;
+        }
         if (popupShown_)
             platform::activateTarget(prevPid);
         busy_ = false;
@@ -505,12 +526,6 @@ int App::pick(const QString& placeholder, const QList<Picker::Item>& items)
     const int chosen = Picker::pick(placeholder, items);
     listener_.setCapture(false);
     return chosen;
-}
-
-QString App::preview(const Match& match)
-{
-    Renderer renderer(config_, *this);
-    return renderer.preview(match);
 }
 
 // --- RenderHost --------------------------------------------------------------------------------

@@ -30,7 +30,7 @@ void chooseLanguage(const QString& root)
 {
     QString code = QLocale::system().language() == QLocale::Russian ? QStringLiteral("ru") : QStringLiteral("en");
     typix::loadLanguage(languageFile(code));
-    const QString wanted = typix::loadConfig(root).settings.language;
+    const QString wanted = typix::loadSettings(root).language;
     if (!wanted.isEmpty() && wanted != code && !languageFile(wanted).isEmpty())
         typix::loadLanguage(languageFile(wanted));
 }

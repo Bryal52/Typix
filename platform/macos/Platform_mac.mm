@@ -146,6 +146,8 @@ struct KeyListener::Impl {
                 captured(event);
                 return nullptr;
             }
+            if (type == kCGEventKeyDown)
+                swallowed.erase(code);  // its release got lost (app switch): forget it
             if (type == kCGEventKeyUp)
                 return swallowed.erase(code) ? nullptr : event;
         }

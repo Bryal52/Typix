@@ -119,6 +119,8 @@ Picker::Picker(const QString& placeholder, const QList<Item>& items) : items_(it
     outer->setContentsMargins(24, 16, 24, 32);  // room for the shadow
     outer->addWidget(panel);
 
+    for (const Item& item : items_)
+        haystacks_.append((item.title + QLatin1Char(' ') + item.detail + QLatin1Char(' ') + item.search).toCaseFolded());
     connect(edit_, &QLineEdit::textChanged, this, &Picker::filter);
     connect(list_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         finish(item->data(Qt::UserRole + 1).toInt());
@@ -129,13 +131,12 @@ Picker::Picker(const QString& placeholder, const QList<Item>& items) : items_(it
 void Picker::filter(const QString& text)
 {
     list_->clear();
-    const QStringList words = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const QStringList words = text.toCaseFolded().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     for (int i = 0; i < items_.size(); ++i) {
         const Item& item = items_.at(i);
-        const QString haystack = item.title + QLatin1Char(' ') + item.detail + QLatin1Char(' ') + item.search;
         bool fits = true;
         for (const QString& w : words)
-            fits = fits && haystack.contains(w, Qt::CaseInsensitive);
+            fits = fits && haystacks_.at(i).contains(w);
         if (!fits)
             continue;
         auto* row = new QListWidgetItem(item.title, list_);

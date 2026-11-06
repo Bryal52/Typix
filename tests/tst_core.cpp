@@ -437,6 +437,19 @@ private slots:
         QCOMPARE(m.line, 2);
     }
 
+    void settingsAloneForTheLanguage()
+    {
+        write(root() + "/config/default.yml", "language: en\nbackend: inject\n");
+        write(root() + "/match/a.yml", "matches:\n  - trigger: \":a\"\n    replace: a\n");
+        const Settings s = loadSettings(root());
+        QCOMPARE(s.language, QString("en"));
+        QCOMPARE(s.backend, QString("inject"));
+        write(root() + "/config/default.yml", "language: [broken\n");
+        QCOMPARE(loadSettings(root()).language, QString());  // no crash, defaults
+        QDir(root() + "/config").removeRecursively();
+        QCOMPARE(loadSettings(root()).backend, QString("auto"));
+    }
+
     void allSettingsAreRead()
     {
         write(root() + "/config/default.yml",

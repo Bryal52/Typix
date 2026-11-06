@@ -468,6 +468,25 @@ Config loadConfig(const QString& root)
     return cfg;
 }
 
+Settings loadSettings(const QString& root)
+{
+    Settings s;
+    for (const char* name : {"/config/default.yml", "/config/default.yaml"}) {
+        QFile f(root + QLatin1String(name));
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        try {
+            const YAML::Node doc = YAML::Load(f.readAll().toStdString());
+            if (doc && doc.IsMap())
+                applySettings(s, toVariant(doc).toMap());
+        } catch (const YAML::Exception&) {
+            // loadConfig reports it with the file and line
+        }
+        break;
+    }
+    return s;
+}
+
 Settings settingsFor(const Config& config, const AppInfo& app)
 {
     Settings s = config.settings;

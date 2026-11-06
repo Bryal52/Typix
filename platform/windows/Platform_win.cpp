@@ -205,6 +205,8 @@ struct KeyListener::Impl {
         }
         if (!isDown && swallowed.erase(vk))
             return true;
+        if (isDown)
+            swallowed.erase(vk);  // its release got lost: forget it
         if (!isDown)
             return false;
         otherKeySinceToggle = true;

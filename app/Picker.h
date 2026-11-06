@@ -38,6 +38,7 @@ private:
     bool handleKey(int key);  // navigation keys; false for the rest
 
     QList<Item> items_;
+    QStringList haystacks_;  // what the filter looks at, per item, case-folded once
     QLineEdit* edit_ = nullptr;
     QListWidget* list_ = nullptr;
     QEventLoop* loop_ = nullptr;
