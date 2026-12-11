@@ -16,15 +16,18 @@ const QList<Picker::Item> kItems = {
     {QStringLiteral("Версия приложения"), QStringLiteral(":ver"), QStringLiteral("build number")},
 };
 
-// Picker::pick waits in its own event loop; the keys are scheduled before it starts.
+// Picker::pick waits in its own event loop; the keys are scheduled before it starts. The timers
+// belong to `scope`, so none of them is left to fire into the next test's list (on a slow machine
+// the safety Escape of one test used to land in the next one).
 int pickWith(const QList<std::pair<int, QString>>& keys, const QList<Picker::Item>& items = kItems)
 {
+    QObject scope;
     int delay = 20;
     for (const auto& [key, text] : keys) {
-        QTimer::singleShot(delay, [key, text] { Picker::key(key, text); });
+        QTimer::singleShot(delay, &scope, [key, text] { Picker::key(key, text); });
         delay += 10;
     }
-    QTimer::singleShot(delay + 2000, [] { Picker::key(Qt::Key_Escape, {}); });  // never hang
+    QTimer::singleShot(delay + 2000, &scope, [] { Picker::key(Qt::Key_Escape, {}); });  // never hang
     return Picker::pick(QStringLiteral("test"), items);
 }
 
@@ -97,11 +100,12 @@ private slots:
 
     void clickOutsideCancels()
     {
-        QTimer::singleShot(30, [] {
+        QObject scope;
+        QTimer::singleShot(30, &scope, [] {
             QCursor::setPos(-5000, -5000);
             Picker::click();
         });
-        QTimer::singleShot(3000, [] { Picker::key(Qt::Key_Escape, {}); });
+        QTimer::singleShot(3000, &scope, [] { Picker::key(Qt::Key_Escape, {}); });
         QCOMPARE(Picker::pick(QStringLiteral("test"), kItems), -1);
     }
 
