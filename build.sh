@@ -22,16 +22,24 @@ for lib in libjpeg libtiff libwebp libwebpdemux libwebpmux libsharpyuv liblzma; 
     rm -f dist/Typix.app/Contents/Frameworks/$lib.*dylib
 done
 
-# The Accessibility permission belongs to the signature. With a local signing identity (made once
-# by tools/make-signing-identity.sh) it survives rebuilds; without one the signature is ad hoc and
-# macOS asks again after each update. A requirement naming only the identifier would let any app
+# The Accessibility permission belongs to the signature. With the Apple Development certificate (or a
+# local identity made by tools/make-signing-identity.sh) it survives rebuilds; without one the
+# signature is ad hoc and macOS asks again after each update. A requirement naming only the identifier would let any app
 # calling itself com.umid.typix read the keyboard, so there is none.
-IDENTITY=-
-if security find-identity -v -p codesigning | grep -q "Typix Local Signing"; then
+IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' '/"Apple Development: /{print $2; exit}')
+if [ -z "$IDENTITY" ] && security find-identity -v -p codesigning | grep -q "Typix Local Signing"; then
     IDENTITY="Typix Local Signing"
 fi
+IDENTITY=${IDENTITY:--}
 codesign --force --deep --sign "$IDENTITY" dist/Typix.app
-codesign --force --sign "$IDENTITY" --options runtime --entitlements resources/Typix.entitlements dist/Typix.app
+if [ "$IDENTITY" = "-" ]; then
+    # Ad hoc: the bundled Qt libraries carry no team, so library validation has to be relaxed.
+    codesign --force --sign - --options runtime --entitlements resources/Typix.entitlements dist/Typix.app
+else
+    # One certificate for Typix and its Qt libraries: library validation stays on and macOS
+    # loads nothing into Typix that this certificate did not sign.
+    codesign --force --sign "$IDENTITY" --options runtime dist/Typix.app
+fi
 codesign --verify --deep --strict dist/Typix.app
 codesign -d -r- dist/Typix.app 2>&1 | grep designated
 
