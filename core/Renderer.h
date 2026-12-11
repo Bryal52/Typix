@@ -47,6 +47,11 @@ private:
     struct Scope;
     std::optional<QString> resolve(const QString& name, Scope& scope, int depth);
     QString fill(const QString& text, Scope& scope, int depth);
+    // How a shell refers to an environment variable: "$X", $env:X, !X!.
+    enum class Shell { Posix, PowerShell, Cmd };
+    // A shell command with every {{name}} turned into a reference to the variable TYPIX_NAME,
+    // whose value goes through the environment: the shell never reads a value as code.
+    QString fillCommand(const QString& text, Scope& scope, int depth, Shell shell);
     QVariant fillParams(const QVariant& value, Scope& scope, int depth);
     std::optional<QString> evaluate(const VarDef& var, Scope& scope, int depth);
 

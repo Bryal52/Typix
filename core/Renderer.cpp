@@ -219,6 +219,31 @@ std::optional<QString> Renderer::resolve(const QString& name, Scope& scope, int 
     return value;
 }
 
+QString Renderer::fillCommand(const QString& text, Scope& scope, int depth, Shell shell)
+{
+    QString out;
+    qsizetype last = 0;
+    auto it = placeholder().globalMatch(text);
+    while (it.hasNext() && !cancelled_) {
+        const auto m = it.next();
+        out += text.mid(last, m.capturedStart() - last);
+        const QString name = m.captured(1);
+        if (resolve(name, scope, depth)) {
+            const QString var = QStringLiteral("TYPIX_") + envName(name);
+            switch (shell) {
+            case Shell::Posix: out += QStringLiteral("\"$") + var + QLatin1Char('"'); break;
+            case Shell::PowerShell: out += QStringLiteral("$env:") + var; break;
+            case Shell::Cmd: out += QLatin1Char('!') + var + QLatin1Char('!'); break;
+            }
+        } else {
+            out += m.captured(0);
+        }
+        last = m.capturedEnd();
+    }
+    out += text.mid(last);
+    return out;
+}
+
 QVariant Renderer::fillParams(const QVariant& value, Scope& scope, int depth)
 {
     if (value.typeId() == QMetaType::QVariantList) {
@@ -312,21 +337,28 @@ std::optional<QString> Renderer::evaluate(const VarDef& var, Scope& scope, int d
     QStringList args;
     QString nativeArgs;  // cmd.exe reads its command line as is, without Qt's quoting
     if (var.type == QLatin1String("shell")) {
-        const QString cmd = p.value(QStringLiteral("cmd")).toString();
+        // Variables reach the command through the environment, never as part of its text:
+        // a value copied from somewhere (clipboard, a regex group) cannot become a command.
+        const QString rawCmd = var.params.value(QStringLiteral("cmd")).toString();
 #ifdef Q_OS_WIN
         // As in Espanso: PowerShell unless another shell is named.
         const QString shell = p.value(QStringLiteral("shell"), QStringLiteral("powershell")).toString().toLower();
         if (shell == QLatin1String("cmd")) {
+            // Delayed expansion (!X!) happens after cmd has parsed the line; %X% would not be safe.
+            const QString cmd = var.injectVars ? fillCommand(rawCmd, scope, depth, Shell::Cmd) : rawCmd;
             program = QStringLiteral("cmd");
-            nativeArgs = QStringLiteral("/C ") + cmd;
+            nativeArgs = QStringLiteral("/V:ON /C ") + cmd;
         } else if (shell == QLatin1String("powershell") || shell == QLatin1String("pwsh")) {
+            const QString cmd = var.injectVars ? fillCommand(rawCmd, scope, depth, Shell::PowerShell) : rawCmd;
             program = shell;
             args = {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"), QStringLiteral("-Command"), cmd};
         } else {
+            const QString cmd = var.injectVars ? fillCommand(rawCmd, scope, depth, Shell::Posix) : rawCmd;
             program = shell;  // wsl, bash … take "-c"
             args = {QStringLiteral("-c"), cmd};
         }
 #else
+        const QString cmd = var.injectVars ? fillCommand(rawCmd, scope, depth, Shell::Posix) : rawCmd;
         QString shell = p.value(QStringLiteral("shell"), QStringLiteral("sh")).toString();
         if (!shell.startsWith(QLatin1Char('/')))
             shell = QStringLiteral("/bin/") + shell;
@@ -350,9 +382,11 @@ std::optional<QString> Renderer::evaluate(const VarDef& var, Scope& scope, int d
     env.insert(QStringLiteral("PATH"), QStringLiteral("/opt/homebrew/bin:/usr/local/bin:") + env.value(QStringLiteral("PATH"), QStringLiteral("/usr/bin:/bin:/usr/sbin:/sbin")));
 #endif
     env.insert(QStringLiteral("CONFIG"), config_.root);
-    for (auto it = scope.values.begin(); it != scope.values.end(); ++it) {
-        env.insert(QStringLiteral("TYPIX_") + envName(it.key()), it.value());
-        env.insert(QStringLiteral("ESPANSO_") + envName(it.key()), it.value());
+    for (const QHash<QString, QString>* values : {&scope.captures, &scope.values}) {
+        for (auto it = values->begin(); it != values->end(); ++it) {
+            env.insert(QStringLiteral("TYPIX_") + envName(it.key()), it.value());
+            env.insert(QStringLiteral("ESPANSO_") + envName(it.key()), it.value());
+        }
     }
     proc.setProcessEnvironment(env);
     proc.setWorkingDirectory(config_.root);
@@ -367,9 +401,9 @@ std::optional<QString> Renderer::evaluate(const VarDef& var, Scope& scope, int d
         return QString();
     }
     QString output = QString::fromUtf8(proc.readAllStandardOutput());
+    // Only the exit code: the command's error output can hold anything and goes to the log.
     if (proc.exitCode() != 0)
-        warnings.append(tr("warn.command_exit", {var.name, QString::number(proc.exitCode()),
-                                                  QString::fromUtf8(proc.readAllStandardError()).trimmed()}));
+        warnings.append(tr("warn.command_exit", {var.name, QString::number(proc.exitCode())}));
     if (p.value(QStringLiteral("debug")).toString() == QLatin1String("true"))
         output += QString::fromUtf8(proc.readAllStandardError());
     const QString trim = p.value(QStringLiteral("trim"), QStringLiteral("true")).toString().toLower();

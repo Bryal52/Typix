@@ -24,6 +24,9 @@ namespace {
 // Marks Typix's own key events so the listener lets them through unnoticed.
 const int64_t kOwnEvent = 0x54595058;  // "TYPX"
 
+// Seconds the open list may keep the keyboard before it is given back anyway.
+const double kCaptureLimit = 60;
+
 const CGEventFlags kModMask = kCGEventFlagMaskCommand | kCGEventFlagMaskControl
                               | kCGEventFlagMaskAlternate | kCGEventFlagMaskShift;
 
@@ -114,6 +117,7 @@ struct KeyListener::Impl {
     std::atomic<int> searchKey{-1};
     std::atomic<uint64_t> toggleBits{0};
     std::atomic<bool> capture{false};
+    std::atomic<double> captureSince{0};  // a list that stays open this long is a hang, not a choice
     std::set<int64_t> swallowed;  // keys whose press went to the list (listener thread only)
     // Toggle key state, touched only on the listener thread.
     uint64_t lastFlags = 0;
@@ -139,6 +143,8 @@ struct KeyListener::Impl {
         // While the list is open its keys are Typix's. A key's release is kept back only when its
         // press was: the release of the trigger's last key, which comes after the list opened,
         // must still reach the application, or it thinks the key is held down.
+        if (capture && CFAbsoluteTimeGetCurrent() - captureSince.load() > kCaptureLimit)
+            capture = false;  // the keyboard never stays Typix's for good, even if it hangs
         if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
             const int64_t code = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
             if (type == kCGEventKeyDown && capture) {
@@ -326,6 +332,7 @@ void KeyListener::setToggleKey(const QString& key)
 
 void KeyListener::setCapture(bool on)
 {
+    d->captureSince = CFAbsoluteTimeGetCurrent();
     d->capture = on;
 }
 

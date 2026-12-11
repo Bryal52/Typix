@@ -4,6 +4,7 @@
 #include "Renderer.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QRandomGenerator>
 #include <QTemporaryDir>
@@ -23,7 +24,8 @@ void write(const QString& path, const QByteArray& text)
 
 class Host : public RenderHost {
 public:
-    QString clipboardText() override { return QStringLiteral("secret clipboard"); }
+    QString clipboard = QStringLiteral("secret clipboard");
+    QString clipboardText() override { return clipboard; }
     std::optional<int> choose(const QString&, const QStringList&) override { return 0; }
 };
 
@@ -206,6 +208,81 @@ private slots:
                 r.render(m);
         }
     }
+
+    // "Billion laughs": a few hundred bytes of &/* aliases must not take gigabytes or minutes.
+    void aliasBombsAreRefused()
+    {
+        QByteArray bomb = "a0: &a0 [x,x,x,x,x,x,x,x,x,x]\n";
+        for (int i = 1; i < 30; ++i) {
+            QStringList refs;
+            for (int k = 0; k < 10; ++k)
+                refs.append(QStringLiteral("*a%1").arg(i - 1));
+            bomb += QStringLiteral("a%1: &a%1 [%2]\n").arg(i).arg(refs.join(',')).toUtf8();
+        }
+        QTemporaryDir dir;
+        write(dir.path() + "/match/a.yml", bomb + "matches:\n  - trigger: \":b\"\n    replace: x\n    vars:\n"
+                                                   "      - name: v\n        type: echo\n        params:\n          echo: *a29\n");
+        write(dir.path() + "/globals.yml", bomb + "g:\n  type: echo\n  params: *a29\n");
+        write(dir.path() + "/config/default.yml", bomb + "backend: *a29\n");
+        QElapsedTimer t;
+        t.start();
+        const Config c = loadConfig(dir.path());
+        QVERIFY2(t.elapsed() < 3000, qPrintable(QStringLiteral("%1 ms").arg(t.elapsed())));
+        // The a0…a29 lines in globals.yml are not variables and get their own errors; the three
+        // expansions are what matters here.
+        QCOMPARE(c.errors.filter("err.too_big").size(), 3);
+        QCOMPARE(c.matches.size(), 1);  // the snippet stays, without the oversized variable
+        QVERIFY(loadSettings(dir.path()).backend == QLatin1String("auto"));
+    }
+
+#ifndef Q_OS_WIN
+    // Values from the clipboard or a regex group never become part of a shell command.
+    void variablesCannotInjectCommands_data()
+    {
+        QTest::addColumn<QString>("payload");
+        QTest::newRow("semicolon") << QStringLiteral("x\"; touch '%1'; echo \"");
+        QTest::newRow("substitution") << QStringLiteral("$(touch '%1')");
+        QTest::newRow("backticks") << QStringLiteral("`touch '%1'`");
+        QTest::newRow("single quotes") << QStringLiteral("'; touch '%1'; echo '");
+        QTest::newRow("newline") << QStringLiteral("x\ntouch '%1'");
+    }
+
+    void variablesCannotInjectCommands()
+    {
+        QFETCH(QString, payload);
+        const QString evil = payload.arg(marker);
+        QTemporaryDir dir;
+        write(dir.path() + "/match/a.yml",
+              "matches:\n"
+              "  - trigger: \":c\"\n    replace: \"[{{o}}]\"\n    vars:\n"
+              "      - name: clip\n        type: clipboard\n"
+              "      - name: o\n        type: shell\n        params:\n          cmd: \"echo {{clip}}\"\n"
+              "  - regex: \":r(?P<g>.+)!\"\n    replace: \"[{{o}}]\"\n    vars:\n"
+              "      - name: o\n        type: shell\n        params:\n          cmd: \"printf %s {{g}}\"\n");
+        const Config c = loadConfig(dir.path());
+        Host host;
+        host.clipboard = evil;
+        Renderer r(c, host);
+        QCOMPARE(r.render(c.matches.at(0)).text, QStringLiteral("[%1]").arg(evil));
+        QCOMPARE(r.render(c.matches.at(1), {}, {{"g", evil}}).text, QStringLiteral("[%1]").arg(evil));
+        QVERIFY2(!QFile::exists(marker), "a value ran as a command");
+    }
+
+    void commandErrorsStayOutOfTheLog()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/match/a.yml",
+              "matches:\n  - trigger: \":e\"\n    replace: \"{{o}}\"\n    vars:\n      - name: o\n        type: shell\n"
+              "        params:\n          cmd: \"echo token-123-secret >&2; exit 4\"\n");
+        const Config c = loadConfig(dir.path());
+        Host host;
+        Renderer r(c, host);
+        r.render(c.matches.first());
+        QCOMPARE(r.warnings.size(), 1);
+        QVERIFY(!r.warnings.first().contains("secret"));
+        QVERIFY(r.warnings.first().contains('4'));
+    }
+#endif
 
     void selfImportAndCyclesStop()
     {

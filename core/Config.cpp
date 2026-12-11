@@ -44,26 +44,41 @@ QString scalar(const YAML::Node& n)
     return n && n.IsScalar() ? QString::fromStdString(n.Scalar()) : QString();
 }
 
-QVariant toVariant(const YAML::Node& n)
+// YAML aliases (&a … *a) let a few hundred bytes stand for billions of values ("billion
+// laughs": 454 bytes took 872 MB, 1.8 KB more than 4 GB). Converting gives up past these limits.
+const int kMaxValues = 100000;
+const int kMaxNesting = 64;
+struct TooBig {};
+
+QVariant toVariant(const YAML::Node& n, int& budget, int depth)
 {
+    if (--budget < 0 || depth > kMaxNesting)
+        throw TooBig{};
     switch (n.Type()) {
     case YAML::NodeType::Scalar:
         return QString::fromStdString(n.Scalar());
     case YAML::NodeType::Sequence: {
         QVariantList list;
         for (const auto& item : n)
-            list.append(toVariant(item));
+            list.append(toVariant(item, budget, depth + 1));
         return list;
     }
     case YAML::NodeType::Map: {
         QVariantMap map;
         for (const auto& kv : n)
-            map.insert(scalar(kv.first), toVariant(kv.second));
+            map.insert(scalar(kv.first), toVariant(kv.second, budget, depth + 1));
         return map;
     }
     default:
         return {};
     }
+}
+
+// Throws TooBig when the value is unreasonably large.
+QVariant toVariant(const YAML::Node& n)
+{
+    int budget = kMaxValues;
+    return toVariant(n, budget, 0);
 }
 
 bool truthy(const QVariant& v)
@@ -204,7 +219,13 @@ private:
                 error(path, lineOf(doc), tr("err.not_map"));
                 continue;
             }
-            const QVariantMap map = toVariant(doc).toMap();
+            QVariantMap map;
+            try {
+                map = toVariant(doc).toMap();
+            } catch (const TooBig&) {
+                error(path, lineOf(doc), tr("err.too_big"));
+                continue;
+            }
             if (name == QLatin1String("default.yml") || name == QLatin1String("default.yaml")) {
                 applySettings(cfg.settings, map);
                 continue;
@@ -231,13 +252,14 @@ private:
 
     // --- variables --------------------------------------------------------------------------
 
-    bool parseVar(const YAML::Node& n, const QString& file, VarDef& v)
+    // name: given by globals.yml's key instead of a "name:" field.
+    bool parseVar(const YAML::Node& n, const QString& file, VarDef& v, const QString& name = {})
     {
         if (!n.IsMap()) {
             error(file, lineOf(n), tr("err.var_not_map"));
             return false;
         }
-        v.name = scalar(n["name"]).trimmed();
+        v.name = name.isEmpty() ? scalar(n["name"]).trimmed() : name;
         v.type = scalar(n["type"]).trimmed().toLower();
         v.source = file;
         v.commandsAllowed = commandsAllowedIn(file);
@@ -249,8 +271,14 @@ private:
             error(file, lineOf(n), tr("err.var_type", {v.name, v.type}));
             return false;
         }
-        if (n["params"])
-            v.params = toVariant(n["params"]).toMap();
+        if (n["params"]) {
+            try {
+                v.params = toVariant(n["params"]).toMap();
+            } catch (const TooBig&) {
+                error(file, lineOf(n), tr("err.too_big"));
+                return false;
+            }
+        }
         if (n["inject_vars"])
             v.injectVars = truthy(scalar(n["inject_vars"]));
         return true;
@@ -307,9 +335,8 @@ private:
                 v.type = QStringLiteral("echo");
                 v.params.insert(QStringLiteral("echo"), scalar(value));
             } else if (value.IsMap() && value["type"]) {
-                YAML::Node copy = YAML::Clone(value);
-                copy["name"] = name.toStdString();
-                if (!parseVar(copy, path, v))
+                // No YAML::Clone: it would expand an alias bomb as well.
+                if (!parseVar(value, path, v, name))
                     continue;
             } else {
                 error(path, lineOf(value), tr("err.global_format", {name}));
@@ -481,6 +508,8 @@ Settings loadSettings(const QString& root)
                 applySettings(s, toVariant(doc).toMap());
         } catch (const YAML::Exception&) {
             // loadConfig reports it with the file and line
+        } catch (const TooBig&) {
+            // the same
         }
         break;
     }

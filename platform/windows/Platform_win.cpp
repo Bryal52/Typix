@@ -159,6 +159,7 @@ struct KeyListener::Impl {
     std::atomic<int> searchKey{-1};
     std::atomic<int> toggleA{0}, toggleB{0};
     std::atomic<bool> capture{false};
+    std::atomic<ULONGLONG> captureSince{0};  // a list that stays open this long is a hang, not a choice
     std::set<DWORD> swallowed;  // keys whose press went to the list (hook thread only)
     // Toggle key state, touched only on the hook thread.
     std::vector<bool> held = std::vector<bool>(256, false);
@@ -196,6 +197,8 @@ struct KeyListener::Impl {
             held[vk] = isDown;
             return false;
         }
+        if (capture && GetTickCount64() - captureSince.load() > 60000)
+            capture = false;  // the keyboard never stays Typix's for good, even if it hangs
         // While the list is open its keys are Typix's; a release is kept back only when its press
         // was, so the release of the trigger's last key still reaches the application.
         if (isDown && capture) {
@@ -384,6 +387,7 @@ void KeyListener::setToggleKey(const QString& key)
 
 void KeyListener::setCapture(bool on)
 {
+    d->captureSince = GetTickCount64();
     d->capture = on;
 }
 
