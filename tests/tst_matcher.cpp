@@ -129,6 +129,67 @@ private slots:
         }
     }
 
+    // The listener's filter may drop only what makes no difference: matcher behind the filter and
+    // matcher that sees everything must agree on every key.
+    void filterChangesNothing_data() { sameAsReference_data(); }
+
+    void filterChangesNothing()
+    {
+        QFETCH(int, config);
+        QTemporaryDir dir;
+        write(dir.path() + "/match/a.yml", kConfigs[config]);
+        const Config c = loadConfig(dir.path());
+        Matcher filtered, all;
+        filtered.setConfig(&c);
+        all.setConfig(&c);
+        KeyFilter filter;
+        filter.setInterest(filtered.interest());
+        QRandomGenerator rng(77 + config);
+        const QList<uint> letters = (kAlphabet + QStringLiteral("оченьдлинныйобычныйтекстбезтриггеров")).toUcs4();
+        int hits = 0;
+        for (int step = 0; step < 300000; ++step) {
+            const int roll = rng.bounded(100);
+            if (roll < 8) {
+                filter.backspace();
+                filtered.backspace();
+                all.backspace();
+            } else if (roll < 9) {
+                filter.reset();
+                filtered.reset();
+                all.reset();
+            } else {
+                // Mostly noise, now and then a whole trigger with a space after it.
+                QString text = QString::fromUcs4(reinterpret_cast<const char32_t*>(&letters[rng.bounded(int(letters.size()))]), 1);
+                const QStringList& triggers = c.matches.at(rng.bounded(int(c.matches.size()))).triggers;
+                if (roll < 14 && !triggers.isEmpty())
+                    text = triggers.at(rng.bounded(int(triggers.size()))) + QLatin1Char(' ');
+                for (const QChar ch : text) {
+                    const auto a = filtered.feed(filter.typed(ch));
+                    const auto b = all.feed(ch);
+                    hits += b ? 1 : 0;
+                    if (describe(a) != describe(b))
+                        QFAIL(qPrintable(QStringLiteral("step %1 \"%2\": filtered %3 / all %4").arg(step).arg(ch, describe(a), describe(b))));
+                }
+            }
+        }
+        QVERIFY(hits > 100);
+    }
+
+    void ordinaryTypingStaysInTheListener()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/match/a.yml", kConfigs[0]);
+        const Config c = loadConfig(dir.path());
+        Matcher m;
+        m.setConfig(&c);
+        KeyFilter filter;
+        filter.setInterest(m.interest());
+        for (QChar ch : QStringLiteral("пароль Qwerty-2026 и обычный текст"))
+            QCOMPARE(filter.typed(ch), QString());
+        QCOMPARE(filter.typed(":"), QString("т:"));
+        QCOMPARE(filter.typed("t"), QString("t"));
+    }
+
     // Ordinary typing leaves nothing in memory; only a possible trigger is kept, never longer
     // than the longest trigger plus its separator.
     void keepsNoOrdinaryText()

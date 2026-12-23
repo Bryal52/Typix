@@ -68,6 +68,6 @@ private:
 int visibleLength(const QString& text);
 
 // propagate_case: ":Hi" → "Hello", ":HI" → "HELLO".
-QString applyCase(const QString& text, const QString& trigger, const QString& typed, const QString& style);
+QString applyCase(const QString& text, const QString& typed, const QString& style);
 
 }  // namespace typix

@@ -74,9 +74,8 @@ int visibleLength(const QString& text)
     return count;
 }
 
-QString applyCase(const QString& text, const QString& trigger, const QString& typed, const QString& style)
+QString applyCase(const QString& text, const QString& typed, const QString& style)
 {
-    Q_UNUSED(trigger);
     QString letters;
     for (QChar c : typed) {
         if (c.isLetter())
@@ -85,9 +84,7 @@ QString applyCase(const QString& text, const QString& trigger, const QString& ty
     if (letters.isEmpty() || !letters.at(0).isUpper())
         return text;
     const bool allUpper = letters.size() > 1 && letters == letters.toUpper();
-    if (!allUpper)
-        return capitalizeFirst(text);
-    if (style == QLatin1String("capitalize"))
+    if (!allUpper || style == QLatin1String("capitalize"))
         return capitalizeFirst(text);
     if (style == QLatin1String("capitalize_words"))
         return capitalizeWords(text);
@@ -133,7 +130,7 @@ Rendered Renderer::render(const Match& match, const QString& typed, const QHash<
     if (match.propagateCase && !typed.isEmpty()) {
         for (const QString& t : match.triggers) {
             if (t.compare(typed, Qt::CaseInsensitive) == 0) {
-                text = applyCase(text, t, typed, match.uppercaseStyle);
+                text = applyCase(text, typed, match.uppercaseStyle);
                 break;
             }
         }

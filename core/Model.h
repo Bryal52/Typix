@@ -74,7 +74,6 @@ struct Settings {
 
 // config/<name>.yml with filters: used while the matching application is in front.
 struct AppConfig {
-    QString file;
     QString filterExec;   // regex on the executable path
     QString filterClass;  // regex on the bundle identifier
     QString filterTitle;  // regex on the focused window title
@@ -89,6 +88,14 @@ struct Config {
     QList<VarDef> globals;
     QStringList errors;    // shown in the menu; the rest of the config still works
     QStringList warnings;
+    bool needsTitle() const
+    {
+        for (const AppConfig& a : appConfigs) {
+            if (!a.filterTitle.isEmpty())
+                return true;
+        }
+        return false;
+    }
     QStringList files;     // every file that was read, for the reload watcher
 };
 

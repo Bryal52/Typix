@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <set>
 #include <thread>
 
@@ -23,8 +24,8 @@ namespace {
 // Marks Typix's own key events so the listener lets them through unnoticed.
 const int64_t kOwnEvent = 0x54595058;  // "TYPX"
 
-// Seconds the open list may keep the keyboard before it is given back anyway.
-const double kCaptureLimit = 60;
+// Seconds without a sign of life from the open list before the keyboard is given back.
+const double kCaptureLimit = 5;
 
 const CGEventFlags kModMask = kCGEventFlagMaskCommand | kCGEventFlagMaskControl
                               | kCGEventFlagMaskAlternate | kCGEventFlagMaskShift;
@@ -115,8 +116,11 @@ struct KeyListener::Impl {
     std::atomic<uint64_t> searchMods{0};
     std::atomic<int> searchKey{-1};
     std::atomic<uint64_t> toggleBits{0};
+    std::mutex filterMutex;
+    KeyFilter filter;
+    std::atomic<bool> next{false};
     std::atomic<bool> capture{false};
-    std::atomic<double> captureSince{0};  // a list that stays open this long is a hang, not a choice
+    std::atomic<double> captureSince{0};  // last sign of life from the open list
     std::set<int64_t> swallowed;  // keys whose press went to the list (listener thread only)
     // Toggle key state, touched only on the listener thread.
     uint64_t lastFlags = 0;
@@ -161,7 +165,7 @@ struct KeyListener::Impl {
         case kCGEventLeftMouseDown:
         case kCGEventRightMouseDown:
         case kCGEventOtherMouseDown:
-            emit owner->reset();
+            forget();
             return event;
         case kCGEventFlagsChanged:
             flagsChanged(CGEventGetFlags(event));
@@ -180,15 +184,19 @@ struct KeyListener::Impl {
             return nullptr;  // the shortcut does not reach the application
         }
         if (mods & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl)) {
-            emit owner->reset();
+            forget();
             return event;
         }
         if (code == 51) {
+            {
+                std::lock_guard lock(filterMutex);
+                filter.backspace();
+            }
             emit owner->backspace();
             return event;
         }
         if (resetsBuffer(code)) {
-            emit owner->reset();
+            forget();
             return event;
         }
         UniChar chars[8];
@@ -205,9 +213,33 @@ struct KeyListener::Impl {
                 continue;
             text += c;
         }
-        if (!text.isEmpty())
-            emit owner->typed(text);
+        report(text);
         return event;
+    }
+
+    void report(const QString& text)
+    {
+        if (text.isEmpty())
+            return;
+        QString wanted;
+        {
+            std::lock_guard lock(filterMutex);
+            wanted = filter.typed(text);
+        }
+        if (next.exchange(false) && wanted.isEmpty())
+            wanted = text;
+        if (!wanted.isEmpty())
+            emit owner->typed(wanted);
+    }
+
+    // A click, an arrow, a shortcut: what was typed before is no beginning of a trigger.
+    void forget()
+    {
+        {
+            std::lock_guard lock(filterMutex);
+            filter.reset();
+        }
+        emit owner->reset();
     }
 
     void captured(CGEventRef event)
@@ -327,6 +359,17 @@ void KeyListener::setSearchShortcut(const QString& shortcut)
 void KeyListener::setToggleKey(const QString& key)
 {
     d->toggleBits = toggleMask(key);
+}
+
+void KeyListener::setInterest(const KeyInterest& interest)
+{
+    std::lock_guard lock(d->filterMutex);
+    d->filter.setInterest(interest);
+}
+
+void KeyListener::reportNext()
+{
+    d->next = true;
 }
 
 void KeyListener::setCapture(bool on)
@@ -562,7 +605,7 @@ bool secureInputEnabled()
     return IsSecureEventInputEnabled();
 }
 
-AppInfo frontApp()
+AppInfo frontApp(bool withTitle)
 {
     AppInfo info;
     @autoreleasepool {
@@ -571,7 +614,10 @@ AppInfo frontApp()
             return info;
         info.bundleId = QString::fromNSString(app.bundleIdentifier ?: @"");
         info.exec = QString::fromNSString(app.executableURL.path ?: @"");
+        if (!withTitle)
+            return info;
         AXUIElementRef element = AXUIElementCreateApplication(app.processIdentifier);
+        AXUIElementSetMessagingTimeout(element, 0.5);  // a hung application must not hold Typix up
         CFTypeRef window = nullptr;
         if (AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute, &window) == kAXErrorSuccess && window) {
             CFTypeRef title = nullptr;
@@ -593,6 +639,7 @@ qint64 frontTarget()
     // Asked from the system each time: NSWorkspace's answer only changes when the main thread
     // gets to its run loop, and Typix waits for the front application on that very thread.
     AXUIElementRef system = AXUIElementCreateSystemWide();
+    AXUIElementSetMessagingTimeout(system, 0.5);
     CFTypeRef focused = nullptr;
     pid_t pid = 0;
     if (AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute, &focused) == kAXErrorSuccess && focused) {
@@ -692,11 +739,6 @@ void openInEditor(const QString& path)
                 withApplicationAtURL:textEdit
                        configuration:[NSWorkspaceOpenConfiguration configuration]
                    completionHandler:nil];
-}
-
-void revealInFinder(const QString& path)
-{
-    [[NSWorkspace sharedWorkspace] selectFile:path.toNSString() inFileViewerRootedAtPath:@""];
 }
 
 }  // namespace typix::platform

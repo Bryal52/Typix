@@ -10,7 +10,6 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
-#include <QStandardPaths>
 
 #include <algorithm>
 
@@ -96,6 +95,8 @@ void applySettings(Settings& s, const QVariantMap& m)
 {
     auto has = [&](const char* k) { return m.contains(QLatin1String(k)); };
     auto get = [&](const char* k) { return m.value(QLatin1String(k)); };
+    // Milliseconds; a slip like 100000 must not freeze the insertion for minutes.
+    auto delay = [&](const char* k) { return qBound(0, get(k).toInt(), 5000); };
     if (has("enable")) s.enable = truthy(get("enable"));
     if (has("backend")) s.backend = get("backend").toString().trimmed().toLower();
     if (has("clipboard_threshold")) s.clipboardThreshold = get("clipboard_threshold").toInt();
@@ -103,12 +104,12 @@ void applySettings(Settings& s, const QVariantMap& m)
     if (has("toggle_key")) s.toggleKey = get("toggle_key").toString().trimmed();
     if (has("undo_backspace")) s.undoBackspace = truthy(get("undo_backspace"));
     if (has("preserve_clipboard")) s.preserveClipboard = truthy(get("preserve_clipboard"));
-    if (has("restore_clipboard_delay")) s.restoreClipboardDelay = get("restore_clipboard_delay").toInt();
-    if (has("pre_paste_delay")) s.prePasteDelay = get("pre_paste_delay").toInt();
-    if (has("paste_key_hold")) s.pasteKeyHold = get("paste_key_hold").toInt();
-    if (has("inject_delay")) s.injectDelay = get("inject_delay").toInt();
-    if (has("key_delay")) s.keyDelay = get("key_delay").toInt();
-    if (has("backspace_delay")) s.backspaceDelay = get("backspace_delay").toInt();
+    if (has("restore_clipboard_delay")) s.restoreClipboardDelay = delay("restore_clipboard_delay");
+    if (has("pre_paste_delay")) s.prePasteDelay = delay("pre_paste_delay");
+    if (has("paste_key_hold")) s.pasteKeyHold = delay("paste_key_hold");
+    if (has("inject_delay")) s.injectDelay = delay("inject_delay");
+    if (has("key_delay")) s.keyDelay = delay("key_delay");
+    if (has("backspace_delay")) s.backspaceDelay = delay("backspace_delay");
     if (has("paste_shortcut")) s.pasteShortcut = get("paste_shortcut").toString().trimmed();
     if (has("word_separators")) {
         QString seps;
@@ -209,7 +210,7 @@ private:
     void loadSettings()
     {
         const QDir dir(cfg.root + QStringLiteral("/config"));
-        QStringList names = dir.entryList({QStringLiteral("*.yml"), QStringLiteral("*.yaml")}, QDir::Files, QDir::Name);
+        const QStringList names = dir.entryList({QStringLiteral("*.yml"), QStringLiteral("*.yaml")}, QDir::Files, QDir::Name);
         for (const QString& name : names) {
             const QString path = dir.filePath(name);
             YAML::Node doc;
@@ -234,7 +235,6 @@ private:
             if (!os.isEmpty() && os != QLatin1String("macos"))
                 continue;
             AppConfig app;
-            app.file = path;
             app.filterExec = map.value(QStringLiteral("filter_exec")).toString();
             app.filterClass = map.value(QStringLiteral("filter_class")).toString();
             app.filterTitle = map.value(QStringLiteral("filter_title")).toString();

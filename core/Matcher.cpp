@@ -58,6 +58,11 @@ void Matcher::setConfig(const Config* config)
     std::sort(lengths_.begin(), lengths_.end(), std::greater<int>());
 }
 
+KeyInterest Matcher::interest() const
+{
+    return {starts_, lengths_.isEmpty() ? 0 : lengths_.first() + 1, !prefixMode_};
+}
+
 bool Matcher::leadsToTrigger(const QString& text) const
 {
     if (prefixes_.contains(text) || wordTriggers_.contains(text.chopped(1)))

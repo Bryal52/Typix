@@ -480,6 +480,14 @@ private slots:
         QVERIFY(s.allowPackageCommands);
     }
 
+    void delaysAreBounded()
+    {
+        write(root() + "/config/default.yml", "paste_key_hold: 99999999\nkey_delay: -5\n");
+        const Settings s = loadConfig(root()).settings;
+        QCOMPARE(s.pasteKeyHold, 5000);
+        QCOMPARE(s.keyDelay, 0);
+    }
+
     void defaultsWithoutConfig()
     {
         const Settings s = loadConfig(root()).settings;
@@ -683,12 +691,12 @@ private slots:
 
     void capitalizeWords()
     {
-        QCOMPARE(applyCase("hello big world", ":hw", ":HW", "capitalize_words"), QString("Hello Big World"));
-        QCOMPARE(applyCase("hello big world", ":hw", ":HW", "capitalize"), QString("Hello big world"));
-        QCOMPARE(applyCase("hello", ":hw", ":Hw", "uppercase"), QString("Hello"));
-        QCOMPARE(applyCase("hello", ":hw", ":hw", "uppercase"), QString("hello"));
-        QCOMPARE(applyCase("привет", ":пр", ":ПР", "uppercase"), QString("ПРИВЕТ"));
-        QCOMPARE(applyCase("123 go", ":1", ":1", "uppercase"), QString("123 go"));
+        QCOMPARE(applyCase("hello big world", ":HW", "capitalize_words"), QString("Hello Big World"));
+        QCOMPARE(applyCase("hello big world", ":HW", "capitalize"), QString("Hello big world"));
+        QCOMPARE(applyCase("hello", ":Hw", "uppercase"), QString("Hello"));
+        QCOMPARE(applyCase("hello", ":hw", "uppercase"), QString("hello"));
+        QCOMPARE(applyCase("привет", ":ПР", "uppercase"), QString("ПРИВЕТ"));
+        QCOMPARE(applyCase("123 go", ":1", "uppercase"), QString("123 go"));
     }
 
     // --- dates, texts, lengths ------------------------------------------------------------

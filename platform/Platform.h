@@ -2,6 +2,7 @@
 // Everything that talks to the operating system. Only macOS for now; Windows gets its own file.
 
 #include "Config.h"
+#include "KeyFilter.h"
 
 #include <QObject>
 #include <memory>
@@ -23,6 +24,12 @@ public:
     void setSearchShortcut(const QString& shortcut);
     // "ALT", "LEFT_CTRL", "OFF": pressed twice quickly, pauses or resumes Typix.
     void setToggleKey(const QString& key);
+    // Typed characters that cannot belong to a trigger are not reported.
+    void setInterest(const KeyInterest& interest);
+    // Report the next key whatever it is (it ends the chance to undo an expansion).
+    void reportNext();
+    // Repeated while the list is open: a few seconds without it and the keyboard goes back to the
+    // applications, so a hang can never keep it.
     // While on, keys go to capturedKey instead of the application (Typix's list is open).
     void setCapture(bool on);
 
@@ -60,7 +67,8 @@ bool secureInputEnabled();
 // Whether the system lets Typix send key events (asks nothing, sends nothing).
 bool canSendKeys();
 
-AppInfo frontApp();
+// The window title costs a question to that application: only for configs with filter_title.
+AppInfo frontApp(bool withTitle);
 // Where the keyboard goes now: the application on macOS, the window on Windows.
 qint64 frontTarget();
 // Brings Typix's visible window (the list) to the front and gives it the keyboard.
@@ -73,6 +81,5 @@ void setLaunchAtLogin(bool on);
 
 // Opens a text file in the editor the system uses for it (TextEdit when there is none).
 void openInEditor(const QString& path);
-void revealInFinder(const QString& path);
 
 }  // namespace typix::platform

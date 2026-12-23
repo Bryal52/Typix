@@ -1,6 +1,7 @@
 #pragma once
 // Remembers the last typed characters and notices when they end with a trigger.
 
+#include "KeyFilter.h"
 #include "Model.h"
 
 #include <QHash>
@@ -21,6 +22,8 @@ struct Detection {
 class Matcher {
 public:
     void setConfig(const Config* config);
+    // Which typed characters can matter to this config.
+    KeyInterest interest() const;
 
     // Adds typed characters; returns what fired, if anything. The buffer is cleared after a hit.
     // Without regex triggers only what can still become a trigger is remembered: tracking starts

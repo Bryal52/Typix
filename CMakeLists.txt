@@ -10,6 +10,12 @@ if(APPLE)
     enable_language(OBJCXX)
 endif()
 
+# Smaller and tighter release builds: optimised across files, unused code dropped.
+if(APPLE AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    add_link_options(-Wl,-dead_strip)
+endif()
+
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test)
 
 # YAML reader, built from source into the app (third_party/yaml-cpp, MIT).
@@ -21,7 +27,7 @@ target_compile_options(yaml PRIVATE -w)
 
 # Config, matching and variables: no interface, shared with a future Windows version.
 add_library(typix_core STATIC
-    core/Model.h
+    core/Model.h core/KeyFilter.h
     core/Lang.cpp core/Lang.h
     core/Config.cpp core/Config.h
     core/DateFormat.cpp core/DateFormat.h

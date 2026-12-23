@@ -11,12 +11,10 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
-#include <QRegularExpression>
 #include <QTextDocument>
 #include <QUrl>
 
@@ -66,6 +64,8 @@ App::App()
         lastInsert_.restart();
         undo_ = pendingUndo_;
         pendingUndo_ = {};
+        if (undo_.armed)
+            listener_.reportNext();
         matcher_.reset();
     });
     injectThread_.start();
@@ -167,6 +167,7 @@ void App::reload(bool announce)
     qInfo("config: reading %s", qUtf8Printable(root_));
     config_ = loadConfig(root_);
     matcher_.setConfig(&config_);
+    listener_.setInterest(matcher_.interest());
     listener_.setSearchShortcut(config_.settings.searchShortcut);
     listener_.setToggleKey(config_.settings.toggleKey);
     tray_.setVisible(config_.settings.showIcon);
@@ -326,7 +327,7 @@ void App::onBackspace()
 
 void App::expand(const Detection& detection)
 {
-    const AppInfo front = platform::frontApp();
+    const AppInfo front = platform::frontApp(config_.needsTitle());
     qInfo("trigger %s: %d snippet(s) in %s", qUtf8Printable(detection.typed), int(detection.matches.size()),
           qUtf8Printable(front.bundleId));
     const Settings settings = settingsFor(config_, front);
@@ -384,7 +385,7 @@ void App::onSearch()
     busy_ = true;
     popupShown_ = true;
     const qint64 prevPid = platform::frontTarget();
-    const Settings settings = settingsFor(config_, platform::frontApp());
+    const Settings settings = settingsFor(config_, platform::frontApp(config_.needsTitle()));
     QList<Picker::Item> items;
     QList<int> indexes;
     Renderer previews(config_, *this);
@@ -523,7 +524,11 @@ int App::pick(const QString& placeholder, const QList<Picker::Item>& items)
 {
     popupShown_ = true;
     listener_.setCapture(true);
+    QTimer alive;  // stops ticking only when Typix hangs
+    connect(&alive, &QTimer::timeout, this, [this] { listener_.setCapture(true); });
+    alive.start(1000);
     const int chosen = Picker::pick(placeholder, items);
+    alive.stop();
     listener_.setCapture(false);
     return chosen;
 }

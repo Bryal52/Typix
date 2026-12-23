@@ -9,7 +9,10 @@ INSTALL=1
 
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/opt/homebrew
 cmake --build build-release --target Typix tst_core tst_matcher tst_security tst_ui tst_network
-for t in core matcher security ui network; do ./build-release/tst_$t -silent; done
+# All at once; any failure stops the build.
+PIDS=""
+for t in core matcher security ui network; do ./build-release/tst_$t -silent & PIDS="$PIDS $!"; done
+for p in $PIDS; do wait "$p"; done
 
 # No network, ever: neither in the sources (Lockdown only checks that it is refused) nor among the
 # functions the program imports.
@@ -32,6 +35,20 @@ rm -rf dist/Typix.app/Contents/PlugIns/iconengines dist/Typix.app/Contents/PlugI
 for lib in libjpeg libtiff libwebp libwebpdemux libwebpmux libsharpyuv liblzma; do
     rm -f dist/Typix.app/Contents/Frameworks/$lib.*dylib
 done
+
+# Homebrew's Qt drags in 32 MB of ICU language tables Typix never reads: an empty table instead.
+ICU_LIB=$(basename "$(ls dist/Typix.app/Contents/Frameworks/libicudata.*.dylib)")
+ICU_VERSION=$(echo "$ICU_LIB" | sed 's/[^0-9]//g')
+clang -dynamiclib -Os -DICU_VERSION="$ICU_VERSION" -mmacosx-version-min=13.0 tools/icudata_stub.c \
+    -install_name "@executable_path/../Frameworks/$ICU_LIB" \
+    -compatibility_version "$ICU_VERSION" -current_version "$ICU_VERSION" \
+    -o "dist/Typix.app/Contents/Frameworks/$ICU_LIB"
+strip -x dist/Typix.app/Contents/MacOS/Typix
+# The same tests once more, now with the empty table in place.
+ICU_DIR="$PWD/dist/Typix.app/Contents/Frameworks"; ICU_ONLY=$(mktemp -d)
+cp "$ICU_DIR/$ICU_LIB" "$ICU_ONLY/"
+for t in core security ui; do DYLD_LIBRARY_PATH="$ICU_ONLY" ./build-release/tst_$t -silent; done
+rm -rf "$ICU_ONLY"
 
 # The Accessibility permission belongs to the signature. With the Apple Development certificate (or a
 # local identity made by tools/make-signing-identity.sh) it survives rebuilds; without one the

@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <set>
 #include <thread>
 #include <vector>
@@ -158,8 +159,11 @@ struct KeyListener::Impl {
     std::atomic<unsigned> searchMods{0};
     std::atomic<int> searchKey{-1};
     std::atomic<int> toggleA{0}, toggleB{0};
+    std::mutex filterMutex;
+    KeyFilter filter;
+    std::atomic<bool> next{false};
     std::atomic<bool> capture{false};
-    std::atomic<ULONGLONG> captureSince{0};  // a list that stays open this long is a hang, not a choice
+    std::atomic<ULONGLONG> captureSince{0};  // last sign of life from the open list
     std::set<DWORD> swallowed;  // keys whose press went to the list (hook thread only)
     // Toggle key state, touched only on the hook thread.
     std::vector<bool> held = std::vector<bool>(256, false);
@@ -182,7 +186,7 @@ struct KeyListener::Impl {
     {
         if (code == HC_ACTION && current
             && (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN || wParam == WM_MBUTTONDOWN))
-            emit current->owner->reset();
+            current->forget();
         return CallNextHookEx(nullptr, code, wParam, lParam);
     }
 
@@ -197,7 +201,7 @@ struct KeyListener::Impl {
             held[vk] = isDown;
             return false;
         }
-        if (capture && GetTickCount64() - captureSince.load() > 60000)
+        if (capture && GetTickCount64() - captureSince.load() > 5000)
             capture = false;  // the keyboard never stays Typix's for good, even if it hangs
         // While the list is open its keys are Typix's; a release is kept back only when its press
         // was, so the release of the trigger's last key still reaches the application.
@@ -224,21 +228,24 @@ struct KeyListener::Impl {
         }
         const bool altGr = (mods & ModCtrl) && (mods & ModAlt);  // Ctrl+Alt types characters on many layouts
         if (((mods & ModCtrl) && !altGr) || (mods & ModWin)) {
-            emit owner->reset();
+            forget();
             return false;
         }
         if (vk == VK_BACK) {
+            {
+                std::lock_guard lock(filterMutex);
+                filter.backspace();
+            }
             emit owner->backspace();
             return false;
         }
         if (resetsBuffer(vk)) {
-            emit owner->reset();
+            forget();
             return false;
         }
 
         const QString text = characters(vk, k);
-        if (!text.isEmpty())
-            emit owner->typed(text);
+        report(text);
         return false;
     }
 
@@ -269,6 +276,31 @@ struct KeyListener::Impl {
             text += c;
         }
         return text;
+    }
+
+    void report(const QString& text)
+    {
+        if (text.isEmpty())
+            return;
+        QString wanted;
+        {
+            std::lock_guard lock(filterMutex);
+            wanted = filter.typed(text);
+        }
+        if (next.exchange(false) && wanted.isEmpty())
+            wanted = text;
+        if (!wanted.isEmpty())
+            emit owner->typed(wanted);
+    }
+
+    // A click, an arrow, a shortcut: what was typed before is no beginning of a trigger.
+    void forget()
+    {
+        {
+            std::lock_guard lock(filterMutex);
+            filter.reset();
+        }
+        emit owner->reset();
     }
 
     void captured(DWORD vk, const KBDLLHOOKSTRUCT& k)
@@ -383,6 +415,17 @@ void KeyListener::setToggleKey(const QString& key)
     const std::vector<int> keys = toggleKeys(key);
     d->toggleA = keys.size() > 0 ? keys[0] : 0;
     d->toggleB = keys.size() > 1 ? keys[1] : 0;
+}
+
+void KeyListener::setInterest(const KeyInterest& interest)
+{
+    std::lock_guard lock(d->filterMutex);
+    d->filter.setInterest(interest);
+}
+
+void KeyListener::reportNext()
+{
+    d->next = true;
 }
 
 void KeyListener::setCapture(bool on)
@@ -666,7 +709,7 @@ bool secureInputEnabled()
     return false;
 }
 
-AppInfo frontApp()
+AppInfo frontApp(bool withTitle)
 {
     AppInfo info;
     const HWND hwnd = GetForegroundWindow();
@@ -675,8 +718,10 @@ AppInfo frontApp()
     wchar_t buffer[1024];
     if (GetClassNameW(hwnd, buffer, 1024))
         info.bundleId = QString::fromWCharArray(buffer);  // filter_class: the window class, as in Espanso
-    const int len = GetWindowTextW(hwnd, buffer, 1024);
-    info.title = QString::fromWCharArray(buffer, len);
+    if (withTitle) {
+        const int len = GetWindowTextW(hwnd, buffer, 1024);
+        info.title = QString::fromWCharArray(buffer, len);
+    }
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
@@ -755,12 +800,6 @@ void openInEditor(const QString& path)
                       nullptr, SW_SHOWNORMAL));
     if (result <= 32)
         QProcess::startDetached(QStringLiteral("notepad.exe"), {QDir::toNativeSeparators(path)});
-}
-
-void revealInFinder(const QString& path)
-{
-    QProcess::startDetached(QStringLiteral("explorer.exe"),
-                            {QStringLiteral("/select,") + QDir::toNativeSeparators(path)});
 }
 
 }  // namespace typix::platform
