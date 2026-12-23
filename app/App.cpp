@@ -113,9 +113,15 @@ void App::start()
     // The snippets hold personal data (IDs, phone numbers): other accounts on this computer
     // have no business reading them.
     QFile::setPermissions(root_, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    // The keyboard first: triggers work while the menu is still being made.
+    const bool trusted = platform::accessibilityTrusted(false);
+    qInfo("start: version %s, config %s, accessibility %s", TYPIX_VERSION, qUtf8Printable(root_), trusted ? "yes" : "no");
+    readConfig();
+    if (trusted)
+        tryListen();
     buildMenu();
     tray_.setIcon(trayIcon(false));
-    reload(false);
+    showConfig(false);
     tray_.setToolTip(QStringLiteral("Typix"));
     tray_.setContextMenu(menu_);
     tray_.setVisible(config_.settings.showIcon);
@@ -125,12 +131,10 @@ void App::start()
         QFile marker(root_ + QStringLiteral("/.login-asked"));
         (void)marker.open(QIODevice::WriteOnly);
     }
-    const bool trusted = platform::accessibilityTrusted(true);
-    qInfo("start: version %s, config %s, accessibility %s", TYPIX_VERSION, qUtf8Printable(root_), trusted ? "yes" : "no");
     if (trusted) {
-        tryListen();
         notify(typix::tr("msg.started", {QString::number(config_.matches.size()), QString::number(config_.globals.size())}));
     } else {
+        platform::accessibilityTrusted(true);  // asks the person
         accessTimer_.start();
         updateMenu();
     }
@@ -156,6 +160,17 @@ void App::tryListen()
 
 // --- Config ------------------------------------------------------------------------------------
 
+// The part the keyboard needs; the menu and the rest can follow.
+void App::readConfig()
+{
+    qInfo("config: reading %s", qUtf8Printable(root_));
+    config_ = loadConfig(root_);
+    matcher_.setConfig(&config_);
+    listener_.setInterest(matcher_.interest());
+    listener_.setSearchShortcut(config_.settings.searchShortcut);
+    listener_.setToggleKey(config_.settings.toggleKey);
+}
+
 void App::reload(bool announce)
 {
     // Not in the middle of an expansion: the list and the insertion refer to the snippets by
@@ -164,12 +179,12 @@ void App::reload(bool announce)
         reloadTimer_.start();
         return;
     }
-    qInfo("config: reading %s", qUtf8Printable(root_));
-    config_ = loadConfig(root_);
-    matcher_.setConfig(&config_);
-    listener_.setInterest(matcher_.interest());
-    listener_.setSearchShortcut(config_.settings.searchShortcut);
-    listener_.setToggleKey(config_.settings.toggleKey);
+    readConfig();
+    showConfig(announce);
+}
+
+void App::showConfig(bool announce)
+{
     tray_.setVisible(config_.settings.showIcon);
     watchFiles();
     updateMenu();

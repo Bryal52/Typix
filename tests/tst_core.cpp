@@ -307,8 +307,8 @@ private slots:
         const Config c = loadConfig(root());
         QCOMPARE(c.settings.backend, QString("inject"));
         QCOMPARE(c.settings.clipboardThreshold, 50);
-        QCOMPARE(settingsFor(c, {"", "com.apple.Terminal", ""}).backend, QString("clipboard"));
-        QCOMPARE(settingsFor(c, {"", "com.apple.Safari", ""}).backend, QString("inject"));
+        QCOMPARE(settingsFor(c, {false, "", "com.apple.Terminal", ""}).backend, QString("clipboard"));
+        QCOMPARE(settingsFor(c, {false, "", "com.apple.Safari", ""}).backend, QString("inject"));
     }
 
     void visibleLengthCountsGraphemes()
@@ -488,9 +488,25 @@ private slots:
         QCOMPARE(s.keyDelay, 0);
     }
 
+    void pausesDependOnTheApplication()
+    {
+        write(root() + "/config/default.yml", "paste_key_hold: 77\n");
+        const Config c = loadConfig(root());
+        AppInfo notes;
+        notes.plain = true;
+        const Settings fast = settingsFor(c, notes);
+        QCOMPARE(fast.prePasteDelay, 10);
+        QCOMPARE(fast.backspaceDelay, 1);
+        QCOMPARE(fast.pasteKeyHold, 77);  // what the config says holds everywhere
+        const Settings web = settingsFor(c, {});
+        QCOMPARE(web.prePasteDelay, 100);
+        QCOMPARE(web.backspaceDelay, 5);
+        QCOMPARE(web.pasteKeyHold, 77);
+    }
+
     void defaultsWithoutConfig()
     {
-        const Settings s = loadConfig(root()).settings;
+        const Settings s = settingsFor(loadConfig(root()), {});
         QVERIFY(s.enable);
         QCOMPARE(s.backend, QString("auto"));
         QCOMPARE(s.clipboardThreshold, 100);
@@ -510,12 +526,12 @@ private slots:
         const Config c = loadConfig(root());
         QCOMPARE(c.appConfigs.size(), 3);
         QCOMPARE(c.warnings.size(), 1);
-        QCOMPARE(settingsFor(c, {"/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "", ""}).backend,
+        QCOMPARE(settingsFor(c, {false, "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "", ""}).backend,
                  QString("clipboard"));
-        QCOMPARE(settingsFor(c, {"", "com.microsoft.edgemac", "[MP-1] - Jira"}).prePasteDelay, 300);
-        QVERIFY(settingsFor(c, {"", "com.microsoft.edgemac", "[MP-1] - Jira"}).enable);
-        QVERIFY(!settingsFor(c, {"", "com.microsoft.edgemac", "Logs - Grafana"}).enable);
-        QVERIFY(settingsFor(c, {"", "com.apple.Safari", "Logs - Grafana"}).enable);
+        QCOMPARE(settingsFor(c, {false, "", "com.microsoft.edgemac", "[MP-1] - Jira"}).prePasteDelay, 300);
+        QVERIFY(settingsFor(c, {false, "", "com.microsoft.edgemac", "[MP-1] - Jira"}).enable);
+        QVERIFY(!settingsFor(c, {false, "", "com.microsoft.edgemac", "Logs - Grafana"}).enable);
+        QVERIFY(settingsFor(c, {false, "", "com.apple.Safari", "Logs - Grafana"}).enable);
     }
 
     void invalidFilterRegexIsAnError()

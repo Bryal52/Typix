@@ -16,12 +16,14 @@ Settings loadSettings(const QString& root);
 
 // What the frontmost application looks like, for the filters of app-specific configs.
 struct AppInfo {
+    bool plain = false;  // known to use the system's own text fields, which keep up with fast keys
     QString exec;      // full path of the executable
     QString bundleId;  // com.apple.Safari
     QString title;     // focused window title
 };
 
 // default.yml settings with the overrides of every app config whose filters fit the app.
+// The pauses are settled for that application as well.
 Settings settingsFor(const Config& config, const AppInfo& app);
 
 }  // namespace typix

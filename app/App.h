@@ -39,7 +39,9 @@ public:
     std::optional<int> choose(const QString& title, const QStringList& labels) override;
 
 private:
+    void readConfig();
     void reload(bool announce);
+    void showConfig(bool announce);
     void watchFiles();
     QString configSignature() const;
     void buildMenu();

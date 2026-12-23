@@ -605,6 +605,18 @@ bool secureInputEnabled()
     return IsSecureEventInputEnabled();
 }
 
+// Applications whose text fields are the system's own. Everything else, browsers and Electron
+// applications first of all, gets the careful pauses; config/<name>.yml can change that.
+static bool usesPlainFields(NSString* bundleId)
+{
+    static NSSet* const ids = [NSSet setWithArray:@[
+        @"com.apple.TextEdit", @"com.apple.Notes", @"com.apple.MobileSMS", @"com.apple.reminders",
+        @"com.apple.iCal", @"com.apple.finder", @"com.apple.Spotlight", @"com.apple.Terminal",
+        @"com.apple.dt.Xcode", @"ru.keepcoder.Telegram"
+    ]];
+    return bundleId && [ids containsObject:bundleId];
+}
+
 AppInfo frontApp(bool withTitle)
 {
     AppInfo info;
@@ -613,6 +625,7 @@ AppInfo frontApp(bool withTitle)
         if (!app)
             return info;
         info.bundleId = QString::fromNSString(app.bundleIdentifier ?: @"");
+        info.plain = usesPlainFields(app.bundleIdentifier);
         info.exec = QString::fromNSString(app.executableURL.path ?: @"");
         if (!withTitle)
             return info;

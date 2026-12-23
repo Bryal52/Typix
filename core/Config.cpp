@@ -516,6 +516,17 @@ Settings loadSettings(const QString& root)
     return s;
 }
 
+static void settlePauses(Settings& s, bool plain)
+{
+    auto settle = [plain](int& value, int web, int fast) {
+        if (value == Settings::kAuto)
+            value = plain ? fast : web;
+    };
+    settle(s.prePasteDelay, 100, 10);
+    settle(s.pasteKeyHold, 120, 30);
+    settle(s.backspaceDelay, 5, 1);
+}
+
 Settings settingsFor(const Config& config, const AppInfo& app)
 {
     Settings s = config.settings;
@@ -524,6 +535,7 @@ Settings settingsFor(const Config& config, const AppInfo& app)
             && filterFits(a.filterTitle, app.title))
             applySettings(s, a.overrides);
     }
+    settlePauses(s, app.plain);
     return s;
 }
 

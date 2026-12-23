@@ -41,6 +41,9 @@ struct Match {
 
 // Settings from config/default.yml; an app-specific file overrides some of them.
 struct Settings {
+    // A pause the config does not mention depends on the application: editors built on web pages
+    // need time, ordinary text fields do not. See settlePauses().
+    static constexpr int kAuto = -1;
     bool enable = true;
     QString backend = QStringLiteral("auto");  // auto, clipboard, inject
     int clipboardThreshold = 100;              // longer texts are pasted, shorter ones typed
@@ -51,17 +54,17 @@ struct Settings {
     int restoreClipboardDelay = 300;  // ms
     // ms between removing the trigger and pasting: rich editors (Jira) close their ":" emoji
     // suggestions only after a moment, and a paste that comes too early lands in them as well.
-    int prePasteDelay = 100;
+    int prePasteDelay = kAuto;
     // ms the paste key (V) is held down, as a person holds it. Rich web editors (Jira, TinyMCE,
     // CKEditor) prepare for the paste when V goes down and clean up when it goes up; the browser
     // delivers the paste itself a little later, so a 2 ms tap let both the editor and the browser
     // insert the text.
-    int pasteKeyHold = 120;
+    int pasteKeyHold = kAuto;
     int injectDelay = 0;              // ms between typed chunks
     int keyDelay = 0;                 // ms between key events
     // ms between the Backspace events that remove the trigger: editors built on web pages
     // (VS Code, Jira) lose some when they come 1 ms apart.
-    int backspaceDelay = 5;
+    int backspaceDelay = kAuto;
     QString pasteShortcut;  // empty: Cmd+V on macOS, Ctrl+V on Windows
     QString wordSeparators = QStringLiteral(" ,.?!;:\r\n\t()[]{}\"'");
     bool showNotifications = true;
