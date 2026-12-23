@@ -151,6 +151,9 @@ int main(int argc, char** argv)
         return runCli(args, root);
     }
 
+    // Qt on macOS makes the whole application active when it raises a window. The list must not: the
+    // window being typed into would lose its focus and turn pale behind it.
+    qputenv("QT_MAC_SET_RAISE_PROCESS", "0");
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Typix"));
     QApplication::setApplicationVersion(QStringLiteral(TYPIX_VERSION));

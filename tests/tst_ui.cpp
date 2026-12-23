@@ -126,6 +126,18 @@ private slots:
         QCOMPARE(pickWith({{0, QStringLiteral("1999")}, {Qt::Key_Return, {}}}, items), 1999);
     }
 
+#ifdef Q_OS_MACOS
+    // From the log of 2026-12-23: the list was closed because what was behind it turned dark.
+    // The window is the panel and nothing more; no half-transparent black around it.
+    void nothingDarkAroundTheList()
+    {
+        const QImage image = Picker::snapshot(QStringLiteral("test"), kItems).convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(qAlpha(image.pixel(0, 0)), 0);
+        QVERIFY(qAlpha(image.pixel(image.width() / 2, 4)) == 255);
+        QVERIFY(qAlpha(image.pixel(4, image.height() / 2)) == 255);
+    }
+#endif
+
     void snapshotDraws()
     {
         const QImage image = Picker::snapshot(QStringLiteral("test"), kItems, QStringLiteral("gal"));

@@ -95,11 +95,17 @@ Picker::Picker(const QString& placeholder, const QList<Item>& items) : items_(it
              dark ? QStringLiteral("#3a4248") : QStringLiteral("#dfe4e7"),
              dark ? QStringLiteral("#f2f4f5") : QStringLiteral("#161b1f"), kAccent.name()));
     panel->setFixedWidth(kWidth);
+#ifndef Q_OS_MACOS
+    // macOS gives the window its own light shadow; a second one only darkened what is behind.
     auto* shadow = new QGraphicsDropShadowEffect(panel);
     shadow->setBlurRadius(36);
     shadow->setOffset(0, 10);
     shadow->setColor(QColor(0, 0, 0, dark ? 150 : 70));
     panel->setGraphicsEffect(shadow);
+    const QMargins shadowRoom(24, 16, 24, 32);
+#else
+    const QMargins shadowRoom;
+#endif
 
     edit_ = new QLineEdit(panel);
     edit_->setPlaceholderText(placeholder);
@@ -116,7 +122,7 @@ Picker::Picker(const QString& placeholder, const QList<Item>& items) : items_(it
     inner->addWidget(edit_);
     inner->addWidget(list_);
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(24, 16, 24, 32);  // room for the shadow
+    outer->setContentsMargins(shadowRoom);
     outer->addWidget(panel);
 
     for (const Item& item : items_)
