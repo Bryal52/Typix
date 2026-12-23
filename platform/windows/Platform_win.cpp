@@ -656,6 +656,11 @@ bool accessibilityTrusted(bool)
 
 void openAccessibilitySettings() {}
 
+bool canSendKeys()
+{
+    return true;
+}
+
 bool secureInputEnabled()
 {
     return false;

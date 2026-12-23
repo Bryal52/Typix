@@ -53,6 +53,12 @@ add_executable(tst_ui tests/tst_ui.cpp app/Picker.cpp app/Picker.h)
 target_include_directories(tst_ui PRIVATE app)
 target_link_libraries(tst_ui PRIVATE typix_core Qt6::Widgets Qt6::Test)
 add_test(NAME ui COMMAND tst_ui)
+if(APPLE)
+    add_executable(tst_network tests/tst_network.cpp platform/macos/Lockdown_mac.cpp)
+    target_include_directories(tst_network PRIVATE platform)
+    target_link_libraries(tst_network PRIVATE typix_core Qt6::Test)
+    add_test(NAME network COMMAND tst_network)
+endif()
 
 add_executable(makeicon tools/makeicon.cpp app/Logo.cpp)
 target_include_directories(makeicon PRIVATE app)
@@ -64,11 +70,11 @@ set(TYPIX_APP_SOURCES
     app/Picker.cpp app/Picker.h
     app/Logo.cpp app/Logo.h
     app/Donate.cpp app/Donate.h
-    platform/Platform.h
+    platform/Platform.h platform/Lockdown.h
     resources/resources.qrc
 )
 if(APPLE)
-    list(APPEND TYPIX_APP_SOURCES platform/macos/Platform_mac.mm)
+    list(APPEND TYPIX_APP_SOURCES platform/macos/Platform_mac.mm platform/macos/Lockdown_mac.cpp)
     set_source_files_properties(platform/macos/Platform_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 
     set(ICONS_DIR ${CMAKE_CURRENT_BINARY_DIR}/icons)
@@ -103,7 +109,7 @@ else()
         COMMENT "Building typix.ico")
     configure_file(resources/typix.rc.in ${CMAKE_CURRENT_BINARY_DIR}/typix.rc @ONLY)
     set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/typix.rc PROPERTIES OBJECT_DEPENDS ${APP_ICO})
-    add_executable(Typix WIN32 ${TYPIX_APP_SOURCES} platform/windows/Platform_win.cpp ${CMAKE_CURRENT_BINARY_DIR}/typix.rc)
+    add_executable(Typix WIN32 ${TYPIX_APP_SOURCES} platform/windows/Platform_win.cpp platform/windows/Lockdown_win.cpp ${CMAKE_CURRENT_BINARY_DIR}/typix.rc)
     target_link_libraries(Typix PRIVATE user32 shell32)
     add_custom_command(TARGET Typix POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy ${APP_ICO} $<TARGET_FILE_DIR:Typix>/typix.ico)

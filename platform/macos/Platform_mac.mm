@@ -8,7 +8,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
-#include <QProcess>
 #include <QThread>
 #include <QWidget>
 
@@ -435,9 +434,16 @@ SavedItems* saveClipboard(NSPasteboard* pb)
     return items;
 }
 
+// Empties the clipboard for content that stays on this Mac: without this, Universal Clipboard
+// offers it to the person's iPhone, iPad and other Macs.
+void clearForLocalUse(NSPasteboard* pb)
+{
+    [pb prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+}
+
 void restoreClipboard(NSPasteboard* pb, SavedItems* items)
 {
-    [pb clearContents];
+    clearForLocalUse(pb);
     NSMutableArray* objects = [NSMutableArray array];
     for (NSDictionary<NSPasteboardType, NSData*>* types in items) {
         NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
@@ -454,7 +460,7 @@ void pasteContent(const Injection& job)
     @autoreleasepool {
         NSPasteboard* pb = [NSPasteboard generalPasteboard];
         SavedItems* saved = job.settings.preserveClipboard ? saveClipboard(pb) : nil;
-        [pb clearContents];
+        clearForLocalUse(pb);
         NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
         if (!job.imagePath.isEmpty()) {
             NSData* data = [NSData dataWithContentsOfFile:job.imagePath.toNSString()];
@@ -544,6 +550,11 @@ void openAccessibilitySettings()
 {
     [[NSWorkspace sharedWorkspace]
         openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+}
+
+bool canSendKeys()
+{
+    return CGPreflightPostEventAccess();
 }
 
 bool secureInputEnabled()
@@ -671,11 +682,16 @@ void setLaunchAtLogin(bool on)
 void openInEditor(const QString& path)
 {
     NSURL* url = [NSURL fileURLWithPath:path.toNSString()];
-    NSURL* app = [[NSWorkspace sharedWorkspace] URLForApplicationToOpenURL:url];
-    if (app)
-        [[NSWorkspace sharedWorkspace] openURL:url];
-    else
-        QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-t"), path});
+    NSWorkspace* workspace = [NSWorkspace sharedWorkspace];
+    if ([workspace URLForApplicationToOpenURL:url]) {
+        [workspace openURL:url];
+        return;
+    }
+    if (NSURL* textEdit = [workspace URLForApplicationWithBundleIdentifier:@"com.apple.TextEdit"])
+        [workspace openURLs:@[ url ]
+                withApplicationAtURL:textEdit
+                       configuration:[NSWorkspaceOpenConfiguration configuration]
+                   completionHandler:nil];
 }
 
 void revealInFinder(const QString& path)

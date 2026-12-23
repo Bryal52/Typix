@@ -20,6 +20,7 @@
     "warn.no_match": "no snippet with trigger \"%1\"",
     "warn.command_failed": "the command of variable \"%1\" failed: %2",
     "warn.command_untrusted": "the command of variable \"%1\" was not run: %2 is not only yours (others can change it, or it is someone else's package)",
+    "warn.commands_off": "the command of variable \"%1\" was not run: Typix could not be cut off from the network",
     "warn.command_exit": "the command of variable \"%1\" exited with code %2",
 
     "menu.status.running": "Running · snippets: %1 · variables: %2",

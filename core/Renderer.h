@@ -30,6 +30,9 @@ class Renderer {
 public:
     Renderer(const Config& config, RenderHost& host);
 
+    // No shell or script variable runs at all: for when the network ban could not be switched on.
+    static void setCommandsOff(bool off);
+
     // typed: what was actually typed for the trigger (for propagate_case);
     // captures: named groups of a regex trigger.
     Rendered render(const Match& match, const QString& typed = {}, const QHash<QString, QString>& captures = {});

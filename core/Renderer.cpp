@@ -101,6 +101,13 @@ struct Renderer::Scope {
     QSet<QString> resolving;         // guards against {{a}} → {{b}} → {{a}}
 };
 
+static bool commandsOff = false;
+
+void Renderer::setCommandsOff(bool off)
+{
+    commandsOff = off;
+}
+
 Renderer::Renderer(const Config& config, RenderHost& host) : config_(config), host_(host)
 {
     for (const VarDef& v : config_.globals)
@@ -329,6 +336,10 @@ std::optional<QString> Renderer::evaluate(const VarDef& var, Scope& scope, int d
     }
 
     // shell and script: a program whose output is the value.
+    if (commandsOff) {
+        warnings.append(tr("warn.commands_off", {var.name}));
+        return QString();
+    }
     if (!var.commandsAllowed) {
         warnings.append(tr("warn.command_untrusted", {var.name, QDir(config_.root).relativeFilePath(var.source)}));
         return QString();

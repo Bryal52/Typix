@@ -3,6 +3,8 @@
 #include "Picker.h"
 #include "Config.h"
 #include "Lang.h"
+#include "Lockdown.h"
+#include "Platform.h"
 #include "Renderer.h"
 
 #include <QApplication>
@@ -114,6 +116,10 @@ int runCli(const QStringList& args, const QString& root)
 
 int main(int argc, char** argv)
 {
+    // Before anything else, the config included: from here on nothing gets out of this computer.
+    const typix::platform::Lockdown lockdown = typix::platform::lockNetwork();
+    typix::Renderer::setCommandsOff(lockdown == typix::platform::Lockdown::Failed);
+
     QStringList args;
     for (int i = 1; i < argc; ++i)
         args.append(QString::fromLocal8Bit(argv[i]));
@@ -123,6 +129,21 @@ int main(int argc, char** argv)
     const bool cli = args.contains(QStringLiteral("--check")) || args.contains(QStringLiteral("--list"))
                      || args.contains(QStringLiteral("--render"));
     const QString root = typix::defaultRoot();
+
+    // --security-check out.txt: is the network refused, and do the permissions work next to that.
+    // Listens to nothing and types nothing.
+    const int securityAt = args.indexOf(QStringLiteral("--security-check"));
+    if (securityAt >= 0 && securityAt + 1 < args.size()) {
+        QFile out(args.at(securityAt + 1));
+        if (!out.open(QIODevice::WriteOnly))
+            return 1;
+        const auto yes = [](bool b) { return b ? "yes" : "no"; };
+        out.write(QStringLiteral("network refused: %1\naccessibility: %2\ncan send keys: %3\n")
+                      .arg(QLatin1String(yes(typix::platform::networkRefused())),
+                           QLatin1String(yes(typix::platform::accessibilityTrusted(false))),
+                           QLatin1String(yes(typix::platform::canSendKeys()))).toUtf8());
+        return 0;
+    }
 
     if (cli) {
         QCoreApplication app(argc, argv);
@@ -171,6 +192,10 @@ int main(int argc, char** argv)
         return 0;
 
     qInstallMessageHandler(logToFile);
+    if (lockdown == typix::platform::Lockdown::On)
+        qInfo("network: refused by the system");
+    else if (lockdown == typix::platform::Lockdown::Failed)
+        qWarning("network: the ban could not be switched on, shell and script variables are off");
     typix::App typixApp;
     typixApp.start();
     return app.exec();

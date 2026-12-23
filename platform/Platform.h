@@ -57,6 +57,8 @@ void inject(const Injection& job);
 bool accessibilityTrusted(bool prompt);
 void openAccessibilitySettings();
 bool secureInputEnabled();
+// Whether the system lets Typix send key events (asks nothing, sends nothing).
+bool canSendKeys();
 
 AppInfo frontApp();
 // Where the keyboard goes now: the application on macOS, the window on Windows.

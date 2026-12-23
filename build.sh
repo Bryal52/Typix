@@ -8,8 +8,19 @@ INSTALL=1
 [ "$1" = "--no-install" ] && INSTALL=0
 
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/opt/homebrew
-cmake --build build-release --target Typix tst_core tst_matcher tst_security tst_ui
-for t in core matcher security ui; do ./build-release/tst_$t -silent; done
+cmake --build build-release --target Typix tst_core tst_matcher tst_security tst_ui tst_network
+for t in core matcher security ui network; do ./build-release/tst_$t -silent; done
+
+# No network, ever: neither in the sources (Lockdown only checks that it is refused) nor among the
+# functions the program imports.
+if grep -rnE 'QNetwork|QTcp|QUdp|QSsl|QLocalSocket|NSURLSession|NSURLConnection|CFSocket|CFStream|WebKit|getaddrinfo|socket\(' \
+    app core platform --exclude='Lockdown*'; then
+    echo "Network code found" >&2; exit 1
+fi
+if nm -u build-release/Typix.app/Contents/MacOS/Typix | grep -E 'QNetwork|QTcp|QSsl|NSURLSession|NSURLConnection|CFNetwork|CFSocket|getaddrinfo|_sendto$|_sendmsg$'; then
+    echo "Network functions imported" >&2; exit 1
+fi
+echo "Network check passed"
 
 rm -rf dist
 mkdir -p dist
