@@ -398,6 +398,11 @@ bool KeyListener::start()
     return true;
 }
 
+bool KeyListener::simulate(int, unsigned long long, const QString&)
+{
+    return true;
+}
+
 bool KeyListener::running() const
 {
     return d->running;

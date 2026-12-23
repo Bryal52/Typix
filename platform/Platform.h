@@ -32,6 +32,9 @@ public:
     // applications, so a hang can never keep it.
     // While on, keys go to capturedKey instead of the application (Typix's list is open).
     void setCapture(bool on);
+    // For tests: a key press handled as if the system had delivered it; nothing is sent anywhere.
+    // True when the application would still get the key.
+    bool simulate(int keyCode, unsigned long long flags, const QString& text);
 
 signals:
     void typed(const QString& chars);

@@ -56,11 +56,12 @@ void Matcher::setConfig(const Config* config)
         }
     }
     std::sort(lengths_.begin(), lengths_.end(), std::greater<int>());
+    longest_ = lengths_.isEmpty() ? 0 : lengths_.first() + 1;
 }
 
 KeyInterest Matcher::interest() const
 {
-    return {starts_, lengths_.isEmpty() ? 0 : lengths_.first() + 1, !prefixMode_};
+    return {starts_, longest_, !prefixMode_};
 }
 
 bool Matcher::leadsToTrigger(const QString& text) const
@@ -82,6 +83,7 @@ void Matcher::wipe()
 {
     buffer_.fill(QChar(0));
     buffer_.clear();
+    wrong_ = 0;
 }
 
 void Matcher::reset()
@@ -92,6 +94,10 @@ void Matcher::reset()
 
 void Matcher::backspace()
 {
+    if (wrong_ > 0) {
+        --wrong_;
+        return;
+    }
     if (buffer_.isEmpty())
         return;
     buffer_.chop(buffer_.size() >= 2 && buffer_.back().isLowSurrogate() ? 2 : 1);
@@ -115,22 +121,31 @@ std::optional<Detection> Matcher::feed(const QString& chars)
             before_ = c;  // ordinary typing: nothing to remember
             continue;
         }
-        buffer_ += c;
-        if (auto hit = check())
-            return hit;
-        if (leadsToTrigger(buffer_))
-            continue;
-        // This text leads nowhere; the last character may start a new trigger ("::tst").
-        const QChar last = buffer_.size() > 1 ? buffer_.at(buffer_.size() - 2) : before_;
-        wipe();
-        before_ = last;
-        if (starts_.contains(c)) {
-            buffer_ = c;
-            if (!leadsToTrigger(buffer_))
-                buffer_.clear();
+        if (wrong_ == 0) {
+            buffer_ += c;
+            if (auto hit = check())
+                return hit;
+            if (leadsToTrigger(buffer_))
+                continue;
+            buffer_.chop(1);
         }
-        if (buffer_.isEmpty())
+        // A character that fits no trigger. It may begin a new one ("::tst")…
+        if (starts_.contains(c)) {
+            before_ = wrong_ > 0 ? wrongLast_ : buffer_.back();
+            wipe();
+            buffer_ = c;
+            if (auto hit = check())
+                return hit;
+            continue;
+        }
+        // … or be a slip: the beginning is kept a little longer in case Backspace takes it back.
+        ++wrong_;
+        wrongLast_ = c;
+        if (buffer_.size() + wrong_ >= longest_) {
+            givenUp_ = int(buffer_.size());
+            wipe();
             before_ = c;
+        }
     }
     return std::nullopt;
 }

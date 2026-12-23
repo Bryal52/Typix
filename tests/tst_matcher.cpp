@@ -112,6 +112,12 @@ private slots:
         for (int step = 0; step < 200000; ++step) {
             const int roll = rng.bounded(100);
             if (roll < 4) {
+                // After a slip the new matcher remembers the beginning and 1.0.0 did not: that
+                // difference has tests of its own.
+                if (fast.buffer() != slow.buffer()) {
+                    fast.reset();
+                    slow.reset();
+                }
                 fast.backspace();
                 slow.backspace();
             } else if (roll < 6) {
@@ -121,7 +127,7 @@ private slots:
                 const QString ch = QString::fromUcs4(reinterpret_cast<const char32_t*>(&letters[rng.bounded(int(letters.size()))]), 1);
                 const auto a = fast.feed(ch);
                 const auto b = slow.feed(ch);
-                if (describe(a) != describe(b) || fast.buffer() != slow.buffer()) {
+                if (describe(a) != describe(b)) {
                     QFAIL(qPrintable(QStringLiteral("step %1, typed \"%2\": new %3 buffer \"%4\" / reference %5 buffer \"%6\"")
                                          .arg(step).arg(ch, describe(a), fast.buffer(), describe(b), slow.buffer())));
                 }
@@ -188,6 +194,45 @@ private slots:
             QCOMPARE(filter.typed(ch), QString());
         QCOMPARE(filter.typed(":"), QString("т:"));
         QCOMPARE(filter.typed("t"), QString("t"));
+    }
+
+    // ":tx", Backspace, "st": every trigger, every place for the slip, slips of every length.
+    void slipsCanBeCorrected()
+    {
+        QTemporaryDir dir;
+        write(dir.path() + "/match/a.yml",
+              "matches:\n  - trigger: \":tst\"\n    replace: a\n  - trigger: \":task\"\n    replace: b\n"
+              "  - trigger: \":espanso\"\n    replace: c\n  - trigger: \":UID\"\n    replace: d\n");
+        const Config c = loadConfig(dir.path());
+        Matcher m;
+        m.setConfig(&c);
+        KeyFilter filter;
+        filter.setInterest(m.interest());
+        auto type = [&](const QString& text) {
+            QString fired;
+            for (QChar ch : text) {
+                if (const auto d = m.feed(filter.typed(ch)))
+                    fired += d->typed;
+            }
+            return fired;
+        };
+        for (const QString trigger : {":tst", ":task", ":espanso", ":UID"}) {
+            for (int at = 1; at < trigger.size(); ++at) {
+                for (int slip = 1; at + slip < 9; ++slip) {
+                    QCOMPARE(type("просто длинный текст " + trigger.left(at)), QString());
+                    QCOMPARE(type(QString(slip, QChar(u'ъ'))), QString());
+                    for (int i = 0; i < slip; ++i) {
+                        filter.backspace();
+                        m.backspace();
+                    }
+                    QCOMPARE(type(trigger.mid(at)), trigger);
+                }
+            }
+        }
+        // Without the correction there is no trigger, and the log learns how far it got.
+        m.givenUp();
+        QCOMPARE(type(":tъst и дальше текст"), QString());
+        QCOMPARE(m.givenUp(), std::optional<int>(2));
     }
 
     // Ordinary typing leaves nothing in memory; only a possible trigger is kept, never longer

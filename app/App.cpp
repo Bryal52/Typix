@@ -154,6 +154,7 @@ void App::tryListen()
         return;
     }
     accessTimer_.stop();
+    listener_.reportNext();
     qInfo("keyboard: listening");
     updateMenu();
 }
@@ -321,8 +322,15 @@ void App::onTyped(const QString& chars)
         matcher_.reset();
         return;
     }
+    if (!keySeen_) {
+        keySeen_ = true;
+        qInfo("keyboard: the first key arrived");
+    }
     if (const auto detection = matcher_.feed(chars))
         expand(*detection);
+    // Why nothing happened, for the log: how much fitted, never what was typed.
+    else if (const auto fitted = matcher_.givenUp(); fitted && *fitted > 1)
+        qInfo("no trigger: only the first %d characters fitted one", *fitted);
 }
 
 void App::onBackspace()

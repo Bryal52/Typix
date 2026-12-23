@@ -8,10 +8,10 @@ INSTALL=1
 [ "$1" = "--no-install" ] && INSTALL=0
 
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/opt/homebrew
-cmake --build build-release --target Typix tst_core tst_matcher tst_security tst_ui tst_network
+cmake --build build-release --target Typix tst_core tst_matcher tst_security tst_ui tst_network tst_listener
 # All at once; any failure stops the build.
 PIDS=""
-for t in core matcher security ui network; do ./build-release/tst_$t -silent & PIDS="$PIDS $!"; done
+for t in core matcher security ui network listener; do ./build-release/tst_$t -silent & PIDS="$PIDS $!"; done
 for p in $PIDS; do wait "$p"; done
 
 # No network, ever: neither in the sources (Lockdown only checks that it is refused) nor among the

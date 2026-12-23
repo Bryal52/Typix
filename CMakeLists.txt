@@ -64,6 +64,11 @@ if(APPLE)
     target_include_directories(tst_network PRIVATE platform)
     target_link_libraries(tst_network PRIVATE typix_core Qt6::Test)
     add_test(NAME network COMMAND tst_network)
+    add_executable(tst_listener tests/tst_listener.cpp platform/Platform.h platform/macos/Platform_mac.mm)
+    target_include_directories(tst_listener PRIVATE platform)
+    target_link_libraries(tst_listener PRIVATE typix_core Qt6::Widgets Qt6::Test
+        "-framework AppKit" "-framework ApplicationServices" "-framework Carbon")
+    add_test(NAME listener COMMAND tst_listener)
 endif()
 
 add_executable(makeicon tools/makeicon.cpp app/Logo.cpp)

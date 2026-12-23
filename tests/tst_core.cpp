@@ -235,7 +235,7 @@ private slots:
         // Tracking starts at ":" and goes on only while a trigger is still possible.
         QVERIFY(!type("abc :t"));
         QCOMPARE(m.buffer(), QString(":t"));
-        QVERIFY(!type("x"));
+        QVERIFY(!type("xyzw"));
         QCOMPARE(m.buffer(), QString());
         // A trigger in the middle of a sentence, right after other characters.
         auto d = type("смотри:tst");

@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <optional>
+#include <utility>
 
 namespace typix {
 
@@ -34,6 +35,9 @@ public:
     // Forgets what was typed; the memory is overwritten, not just released.
     void reset();
     const QString& buffer() const { return buffer_; }
+    // How far the last beginning of a trigger got before it was given up, for the log: "3 of the
+    // characters fitted". Numbers only. Empty when nothing was given up since the last call.
+    std::optional<int> givenUp() { return std::exchange(givenUp_, std::nullopt); }
 
 private:
     // One trigger of one snippet. Triggers are found by hash lookups of the buffer's endings,
@@ -61,6 +65,12 @@ private:
     QList<int> regexMatches_;              // snippets with a regex trigger
     QList<QRegularExpression> regexes_;    // per snippet; invalid when it has no regex trigger
     QString buffer_;
+    // Characters typed after buffer_ that fit no trigger: a slip Backspace may still take back.
+    // Only their number is kept.
+    int wrong_ = 0;
+    QChar wrongLast_;
+    int longest_ = 0;  // the longest trigger with its separator
+    std::optional<int> givenUp_;
     bool prefixMode_ = false;  // no regex triggers: track only from a trigger's first character
     QString starts_;           // characters triggers begin with
     QChar before_;             // what was typed right before the buffer (none: a boundary)

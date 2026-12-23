@@ -344,6 +344,20 @@ bool KeyListener::start()
     return true;
 }
 
+bool KeyListener::simulate(int keyCode, unsigned long long flags, const QString& text)
+{
+    bool passed = true;
+    for (bool down : {true, false}) {
+        CGEventRef e = CGEventCreateKeyboardEvent(nullptr, CGKeyCode(keyCode), down);
+        CGEventSetFlags(e, flags);
+        CGEventKeyboardSetUnicodeString(e, text.size(), reinterpret_cast<const UniChar*>(text.utf16()));
+        const bool kept = d->handle(down ? kCGEventKeyDown : kCGEventKeyUp, e) != nullptr;
+        passed = down ? kept : passed;
+        CFRelease(e);
+    }
+    return passed;
+}
+
 bool KeyListener::running() const
 {
     return d->running;

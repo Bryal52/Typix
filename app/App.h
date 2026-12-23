@@ -80,6 +80,7 @@ private:
     QTimer reloadTimer_;
     QTimer accessTimer_;
     QString signature_;
+    bool keySeen_ = false;
     bool paused_ = false;
     bool busy_ = false;        // a list is open or text is being inserted
     bool popupShown_ = false;  // a list was shown during the current expansion
